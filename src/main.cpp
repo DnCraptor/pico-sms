@@ -51,6 +51,8 @@ static input_bits_t keyboard = { false, false, false, false, false, false, false
 static input_bits_t gamepad1_bits = { false, false, false, false, false, false, false, false };
 static input_bits_t gamepad2_bits = { false, false, false, false, false, false, false, false };
 
+static bool flash_line = true;
+static bool flash_frame = true;
 static bool swap_ab = false;
 static bool gg2x = false;
 static FIL file;
@@ -63,6 +65,8 @@ void load_config() {
         f_read(&file, &swap_ab, sizeof(swap_ab), &bytes_read);
         f_read(&file, &gg2x, sizeof(gg2x), &bytes_read);
         f_read(&file, &by, sizeof(by), &bytes_read);
+		f_read(&file, &flash_line, sizeof(flash_line), &bytes_read);
+		f_read(&file, &flash_frame, sizeof(flash_frame), &bytes_read);
         f_close(&file);
     }
 }
@@ -74,6 +78,8 @@ void save_config() {
         f_write(&file, &swap_ab, sizeof(swap_ab), &bytes_writen);
         f_write(&file, &gg2x, sizeof(gg2x), &bytes_writen);
         f_write(&file, &by, sizeof(by), &bytes_writen);
+		f_write(&file, &flash_line, sizeof(flash_line), &bytes_writen);
+		f_write(&file, &flash_frame, sizeof(flash_frame), &bytes_writen);
         f_close(&file);
     }
 }
@@ -557,7 +563,12 @@ const MenuItem menu_items[] = {
         {},
         { "Save state: %i",               INT,   &save_slot,       &save,      5 },
         { "Load state: %i",               INT,   &save_slot,       &load,      5 },
-        {},
+#if VGA
+		{},
+		{ "Flash line: %s", ARRAY, &flash_line, nullptr, 1, { "NO ", "YES" } },
+		{ "Flash frame: %s", ARRAY, &flash_frame, nullptr, 1, { "NO ", "YES" } },
+#endif
+		{},
         {
           "Overclocking: %s MHz",         ARRAY, &frequency_index, &overclock, count_of(frequencies) - 1,
                                         { "252", "378", "396", "404", "408", "412", "416", "420", "424", "432", "460" }
@@ -662,6 +673,7 @@ void menu() {
         sleep_ms(125);
     }
     save_config();
+	graphics_set_flashmode(flash_line, flash_frame);
     graphics_set_mode(is_gg ? ( gg2x ? GG_160x144x4x3 : GG_160x144 ) : GRAPHICSMODE_DEFAULT);
     graphics_set_offset(0, by + (is_gg && gg2x ? -16 : 24));
 }
@@ -682,7 +694,7 @@ void __time_critical_func(render_core)() {
     graphics_set_bgcolor(0x000000);
     graphics_set_offset(0, by + (is_gg && gg2x ? -16 : 24));
 
-    graphics_set_flashmode(false, false);
+    graphics_set_flashmode(flash_line, flash_frame);
     sem_acquire_blocking(&vga_start_semaphore);
 
     // 60 FPS loop
