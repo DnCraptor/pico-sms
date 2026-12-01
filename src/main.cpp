@@ -674,6 +674,7 @@ void __time_critical_func(render_core)() {
     nespad_begin(clock_get_hz(clk_sys) / 1000, NES_GPIO_CLK, NES_GPIO_DATA, NES_GPIO_LAT);
 
     graphics_init();
+    sleep_ms(100); // TODO: sync with cores
 
     const auto buffer = (uint8_t *) SCREEN;
     graphics_set_buffer(buffer, BMP_WIDTH, BMP_HEIGHT);
