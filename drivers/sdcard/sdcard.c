@@ -91,6 +91,8 @@ static void FCLK_SLOW(void)
 {
 #ifndef SDCARD_PIO
     spi_set_baudrate(SDCARD_SPI_BUS, CLK_SLOW);
+#else
+    pio_sm_set_clkdiv(pio_spi.pio, pio_spi.sm, clock_get_hz(clk_sys) / (4.0f * CLK_SLOW));
 #endif
 }
 
@@ -98,7 +100,14 @@ static void FCLK_FAST(void)
 {
 #ifndef SDCARD_PIO
     spi_set_baudrate(SDCARD_SPI_BUS, CLK_FAST);
+#else
+    pio_sm_set_clkdiv(pio_spi.pio, pio_spi.sm, clock_get_hz(clk_sys) / (4.0f * CLK_FAST));
 #endif
+}
+
+void sdcard_reclock(void)
+{
+    if (!(Stat & STA_NOINIT)) FCLK_FAST();
 }
 
 static void CS_HIGH(void)
@@ -160,7 +169,7 @@ void init_spi(void)
     gpio_set_dir(SDCARD_PIN_SPI0_MISO, GPIO_OUT);
     gpio_set_dir(SDCARD_PIN_SPI0_MOSI, GPIO_OUT);
 
-	float clkdiv = 3.0f;
+	float clkdiv = clock_get_hz(clk_sys) / (4.0f * CLK_SLOW);
 	int cpol = 0;
 	int cpha = 0;
 	uint cpha0_prog_offs = pio_add_program(pio_spi.pio, &spi_cpha0_program);

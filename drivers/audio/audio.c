@@ -110,8 +110,8 @@ void i2s_init(i2s_config_t *i2s_config) {
    
     pwm_config c_pwm=pwm_get_default_config();
     pwm_config_set_clkdiv(&c_pwm,1.0);
-    //pwm_config_set_wrap(&c_pwm,(1<<12)-1);//MAX PWM value
-    pwm_config_set_wrap(&c_pwm,clock_get_hz(clk_sys)/(i2s_config->sample_freq));//MAX PWM value
+    // PWM counts from zero through TOP, inclusive.
+    pwm_config_set_wrap(&c_pwm,clock_get_hz(clk_sys)/(i2s_config->sample_freq)-1);
     pwm_init(slice_num,&c_pwm,true);
 
     //Для синхронизации используем другой произвольный канал ШИМ
@@ -133,7 +133,26 @@ void i2s_init(i2s_config_t *i2s_config) {
                           false                                       // Start immediately
     );
 
+#ifndef AUDIO_PWM_PIN
     pio_sm_set_enabled(i2s_config->pio, i2s_config->sm , true);
+#endif
+}
+
+void i2s_reclock(i2s_config_t *i2s_config) {
+#ifdef AUDIO_PWM_PIN
+    const uint slice = pwm_gpio_to_slice_num(PWM_PIN0);
+    pwm_set_enabled(slice, false);
+    pwm_set_wrap(slice, clock_get_hz(clk_sys) / i2s_config->sample_freq - 1);
+    pwm_set_counter(slice, 0);
+    pwm_set_enabled(slice, true);
+#else
+    uint32_t divider = clock_get_hz(clk_sys) * 4 / i2s_config->sample_freq;
+#ifdef I2S_CS4334
+    divider >>= 3;
+#endif
+    pio_sm_set_clkdiv_int_frac(i2s_config->pio, i2s_config->sm, divider >> 8u, divider & 0xffu);
+    pio_sm_clkdiv_restart(i2s_config->pio, i2s_config->sm);
+#endif
 }
 
 /**

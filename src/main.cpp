@@ -16,6 +16,7 @@ extern "C" {
 #include "nespad.h"
 #include "ff.h"
 #include "ps2kbd_mrmltr.h"
+#include "sdcard.h"
 
 #define HOME_DIR "\\SMS"
 extern char __flash_binary_end;
@@ -508,22 +509,48 @@ typedef struct __attribute__((__packed__)) {
 int save_slot = 0;
 uint16_t frequencies[] = { 252, 378, 396, 404, 408, 412, 416, 420, 424, 432, 460 };
 uint8_t frequency_index = 0;
+static uint8_t applied_frequency_index = 0;
 
-bool overclock() {
+static bool apply_system_clock() {
 #if PICO_RP2350
     volatile uint32_t *qmi_m0_timing=(uint32_t *)0x400d000c;
     vreg_disable_voltage_limit();
     vreg_set_voltage(VREG_VOLTAGE_1_40);
     sleep_ms(10);
     *qmi_m0_timing = 0x60007204;
-    set_sys_clock_khz(frequencies[frequency_index] * KHZ, false);
+    const bool ok = set_sys_clock_khz(frequencies[frequency_index] * KHZ, false);
     *qmi_m0_timing = 0x60007303;
-    return true;
+    return ok;
 #else
     hw_set_bits(&vreg_and_chip_reset_hw->vreg, VREG_AND_CHIP_RESET_VREG_VSEL_BITS);
     sleep_ms(33);
-    return set_sys_clock_khz(frequencies[frequency_index] * KHZ, true);
+    return set_sys_clock_khz(frequencies[frequency_index] * KHZ, false);
 #endif
+}
+
+// Menu callback; all devices have already been initialized at this point.
+// Core 1 owns video/input, and must not run while QMI and clk_sys change.
+bool overclock() {
+    if (clock_get_hz(clk_sys) == frequencies[frequency_index] * KHZ) {
+        applied_frequency_index = frequency_index;
+        return true;
+    }
+    dma_channel_wait_for_finish_blocking(i2s_config.dma_channel);
+    multicore_lockout_start_blocking();
+#ifdef HDMI
+    graphics_clock_prepare();
+#endif
+    const bool ok = apply_system_clock();
+    // Use the actual clock even if the requested frequency was rejected.
+    ps2kbd.reclock();
+    nespad_reclock(clock_get_hz(clk_sys));
+    i2s_reclock(&i2s_config);
+    sdcard_reclock();
+    graphics_reclock();
+    multicore_lockout_end_blocking();
+    if (ok) applied_frequency_index = frequency_index;
+    else frequency_index = applied_frequency_index;
+    return ok;
 }
 
 bool save() {
@@ -685,17 +712,15 @@ void __time_critical_func(render_core)() {
     ps2kbd.init_gpio();
     nespad_begin(clock_get_hz(clk_sys) / 1000, NES_GPIO_CLK, NES_GPIO_DATA, NES_GPIO_LAT);
 
-    graphics_init();
-    sleep_ms(100); // TODO: sync with cores
-
     const auto buffer = (uint8_t *) SCREEN;
-    graphics_set_buffer(buffer, BMP_WIDTH, BMP_HEIGHT);
+    graphics_set_buffer(buffer, 256, 192);
     graphics_set_textbuffer(buffer);
-    graphics_set_bgcolor(0x000000);
     graphics_set_offset(0, by + (is_gg && gg2x ? -16 : 24));
-
+    graphics_init();
+    graphics_set_bgcolor(0x000000);
     graphics_set_flashmode(flash_line, flash_frame);
-    sem_acquire_blocking(&vga_start_semaphore);
+    graphics_set_mode(TEXTMODE_DEFAULT);
+    sem_release(&vga_start_semaphore);
 
     // 60 FPS loop
 #define frame_tick (16666)
@@ -733,14 +758,13 @@ void system_load_sram(void) {
 static int audio_buffer[AUDIO_FREQ / 60];
 
 int main() {
+    if (!apply_system_clock()) panic("Cannot set initial CPU clock");
     f_mount(&fs, "SD", 1);
     load_config();
 
-    overclock();
-
     sem_init(&vga_start_semaphore, 0, 1);
     multicore_launch_core1(render_core);
-    sem_release(&vga_start_semaphore);
+    sem_acquire_blocking(&vga_start_semaphore);
 
 
     gpio_init(PICO_DEFAULT_LED_PIN);

@@ -80,9 +80,16 @@ bool nespad_begin(uint32_t cpu_khz, uint8_t clkPin, uint8_t dataPin,uint8_t latP
 // call nespad_begin() once to set up PIO. Result will be 0 if PIO failed to
 // init (e.g. no free state machine).
 
+void nespad_reclock(uint32_t cpu_hz)
+{
+  if (sm == (uint8_t)-1) return;
+  pio_sm_set_clkdiv(pio, sm, cpu_hz / 1000000.0f);
+  pio_sm_clkdiv_restart(pio, sm);
+}
+
 void nespad_read()
 {
-  if (sm<0) return;
+  if (sm == (uint8_t)-1) return;
   if (pio_sm_is_rx_fifo_empty(pio, sm)) return;
 
   // Right-shift was used in sm config so bit order matches NES controller

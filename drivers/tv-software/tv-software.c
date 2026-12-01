@@ -208,9 +208,15 @@ void graphics_set_modeTV(tv_out_mode_t mode) {
     };
     video_mode.LVL_BLACK_TMPL = CONV_DAC(video_mode.LVL_BLACK) | (1 << SYNC_PIN);
 
-    sm_config_set_clkdiv((pio_sm_config*)PIO_VIDEO->sm, clock_get_hz(clk_sys) / (color_freq * 4));
+    pio_sm_set_clkdiv(PIO_VIDEO, SM_video, clock_get_hz(clk_sys) / (color_freq * 4));
 
 };
+
+void graphics_reclock(void) {
+    const double color_freq = tv_out_mode.c_freq == _4433619 ? 4433618.75 : 3579545.0;
+    pio_sm_set_clkdiv(PIO_VIDEO, SM_video, clock_get_hz(clk_sys) / (color_freq * 4));
+    pio_sm_clkdiv_restart(PIO_VIDEO, SM_video);
+}
 
 
 static uint32_t cbNORM[2][10]; //цветовая вспышка 80байт

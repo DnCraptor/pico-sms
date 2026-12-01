@@ -487,6 +487,12 @@ void graphics_set_mode(enum graphics_mode_t mode) {
     }
 }
 
+void graphics_reclock(void) {
+    const uint32_t div32 = (uint32_t)(clock_get_hz(clk_sys) / 25175000.0 * (1 << 16));
+    PIO_VGA->sm[_SM_VGA].clkdiv = div32 & 0xfffff000;
+    pio_sm_clkdiv_restart(PIO_VGA, _SM_VGA);
+}
+
 void graphics_set_buffer(uint8_t* buffer, const uint16_t width, const uint16_t height) {
     graphics_buffer = buffer;
     graphics_buffer_width = width;

@@ -884,6 +884,11 @@ void graphics_init() {
     graphics_set_palette(215, RGB888(0xFF, 0xFF, 0xFF)); //white
 }
 
+void graphics_reclock(void) {
+    pio_sm_set_clkdiv(PIO_VIDEO, SM_video, clock_get_hz(clk_sys) / (2 * v_mode.CLK_SPD));
+    pio_sm_clkdiv_restart(PIO_VIDEO, SM_video);
+}
+
 void clrScr(const uint8_t color) {
     if (text_buffer)
         memset(text_buffer, color, TEXTMODE_COLS * TEXTMODE_ROWS * 2);

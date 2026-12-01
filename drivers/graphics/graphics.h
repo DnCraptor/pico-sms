@@ -51,6 +51,8 @@ enum graphics_mode_t {
 extern uint8_t* text_buffer;
 
 void graphics_init();
+// Reconfigure existing resources after clk_sys changes (renderer quiesced).
+void graphics_reclock(void);
 
 void graphics_set_mode(enum graphics_mode_t mode);
 

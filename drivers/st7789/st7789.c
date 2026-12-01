@@ -10,6 +10,7 @@
 #include "pico/stdlib.h"
 #include "hardware/pio.h"
 #include "hardware/gpio.h"
+#include "hardware/clocks.h"
 
 #include "graphics.h"
 
@@ -27,8 +28,8 @@
 #define SCREEN_HEIGHT 240
 #endif
 
-// 126MHz SPI
-#define SERIAL_CLK_DIV 3.0f
+// Preserve the original 252 MHz / 3 / 2 = 42 MHz serial clock.
+#define SERIAL_CLK_DIV (clock_get_hz(clk_sys) / 84000000.0f)
 #define MADCTL_BGR_PIXEL_ORDER (1<<3)
 #define MADCTL_ROW_COLUMN_EXCHANGE (1<<5)
 #define MADCTL_COLUMN_ADDRESS_ORDER_SWAP (1<<6)
@@ -184,6 +185,11 @@ void inline graphics_set_mode(const enum graphics_mode_t mode) {
     sleep_ms(16);
     clrScr(0);
     graphics_mode = mode;
+}
+
+void graphics_reclock(void) {
+    pio_sm_set_clkdiv(pio, sm, SERIAL_CLK_DIV);
+    pio_sm_clkdiv_restart(pio, sm);
 }
 
 void graphics_set_buffer(uint8_t* buffer, const uint16_t width, const uint16_t height) {
