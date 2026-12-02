@@ -6,7 +6,7 @@ else()
 endif()
 set(sdkVersion 2.2.0)
 set(toolchainVersion 14_2_Rel1)
-set(picotoolVersion 2.2.0-a4)
+set(picotoolVersion 2.2.0)
 set(picoVscode ${USERHOME}/.pico-sdk/cmake/pico-vscode.cmake)
 if (EXISTS ${picoVscode})
     include(${picoVscode})
@@ -103,7 +103,7 @@ pico_set_program_name(sms "Sega Master System emulator by xrip for MURMULATOR 2.
 else()
 pico_set_program_name(sms "Sega Master System emulator by xrip for MURMULATOR 1.x board")
 endif()
-pico_set_program_version(sms "2.1.5")
+pico_set_program_version(sms "2.1.6")
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)
 
@@ -145,7 +145,7 @@ ELSE()
 	SET(BUILD_NAME "${BUILD_NAME}-I2S-TDA1387")
 ENDIF()
 
-SET(BUILD_NAME "${BUILD_NAME}-2.1.5")
+SET(BUILD_NAME "${BUILD_NAME}-2.1.6")
 
 set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "${BUILD_NAME}")
 

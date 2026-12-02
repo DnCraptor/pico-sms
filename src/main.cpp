@@ -23,11 +23,48 @@ extern char __flash_binary_end;
 #define FLASH_TARGET_OFFSET (((((uintptr_t)&__flash_binary_end - XIP_BASE) / FLASH_SECTOR_SIZE) + 4) * FLASH_SECTOR_SIZE)
 static const uintptr_t rom = XIP_BASE + FLASH_TARGET_OFFSET;
 
-bool __uninitialized_ram(is_gg)
-= false;
-char __uninitialized_ram(filename[256]);
-static size_t __uninitialized_ram(rom_size)
-= 0;
+// The ROM survives power-off in flash; its metadata must survive as well.
+bool is_gg = false;
+char filename[256] = {};
+static size_t rom_size = 0;
+
+#define ROM_CACHE_OFFSET (FLASH_TARGET_OFFSET - FLASH_SECTOR_SIZE)
+#define ROM_CACHE_MAGIC 0x31434d53u
+
+struct CachedRomHeader {
+    uint32_t magic;
+    uint32_t size;
+    uint32_t type;
+    char name[FLASH_PAGE_SIZE - 3 * sizeof(uint32_t)];
+};
+static_assert(sizeof(CachedRomHeader) == FLASH_PAGE_SIZE, "ROM cache header size");
+
+static bool valid_rom_size(size_t size) {
+    // cart.pages is uint8_t; zero or 256 pages cannot be represented.
+    if (!size || size > 255u * 0x4000u) return false;
+    const size_t erase_size = (size + FLASH_SECTOR_SIZE - 1) & ~(FLASH_SECTOR_SIZE - 1);
+    return FLASH_TARGET_OFFSET <= PICO_FLASH_SIZE_BYTES &&
+           erase_size <= PICO_FLASH_SIZE_BYTES - FLASH_TARGET_OFFSET;
+}
+
+static bool load_cached_rom() {
+    rom_size = 0;
+    is_gg = false;
+    filename[0] = '\0';
+
+    if (!valid_rom_size(1)) return false;
+    const auto *header = reinterpret_cast<const CachedRomHeader *>(XIP_BASE + ROM_CACHE_OFFSET);
+    if (header->magic != ROM_CACHE_MAGIC || !valid_rom_size(header->size) ||
+        (header->type != TYPE_SMS && header->type != TYPE_GG) ||
+        !header->name[0] || !memchr(header->name, '\0', sizeof(header->name))) {
+        return false;
+    }
+
+    rom_size = header->size;
+    is_gg = header->type == TYPE_GG;
+    strcpy(filename, header->name);
+    return true;
+}
 static int by = 0;
 
 static FATFS fs;
@@ -246,59 +283,87 @@ bool isExecutable(const char pathname[255], const char *extensions) {
 }
 
 bool filebrowser_loadfile(const char pathname[256]) {
-    UINT bytes_read = 0;
-
     constexpr int window_y = (TEXTMODE_ROWS - 5) / 2;
     constexpr int window_x = (TEXTMODE_COLS - 43) / 2;
 
     draw_window("Loading ROM", window_x, window_y, 43, 5);
 
     FILINFO fileinfo;
-    f_stat(pathname, &fileinfo);
-    rom_size = fileinfo.fsize;
-    if (16384 - 64 << 10 < fileinfo.fsize) {
-        draw_text("ERROR: ROM too large! Canceled!!", window_x + 1, window_y + 2, 13, 1);
-        sleep_ms(5000);
+    if (f_stat(pathname, &fileinfo) != FR_OK ||
+        !valid_rom_size(fileinfo.fsize) ||
+        f_open(&file, pathname, FA_READ) != FR_OK) {
+        draw_text("ERROR: Cannot load ROM", window_x + 1, window_y + 2, 13, 1);
+        sleep_ms(1500);
         return false;
     }
 
+    CachedRomHeader header = {};
+    header.magic = ROM_CACHE_MAGIC;
+    header.size = fileinfo.fsize;
+    const char *ext = strrchr(fileinfo.fname, '.');
+    header.type = ext && (strcmp(ext, ".gg") == 0 || strcmp(ext, ".GG") == 0)
+        ? TYPE_GG : TYPE_SMS;
+    const size_t name_len = strlen(fileinfo.fname);
+    if (name_len >= sizeof(header.name)) {
+        f_close(&file);
+        draw_text("ERROR: ROM name too long", window_x + 1, window_y + 2, 13, 1);
+        sleep_ms(1500);
+        return false;
+    }
+    memcpy(header.name, fileinfo.fname, name_len + 1);
 
     draw_text("Loading...", window_x + 1, window_y + 2, 10, 1);
     sleep_ms(500);
 
-
+    rom_size = 0;
     multicore_lockout_start_blocking();
-    auto flash_target_offset = FLASH_TARGET_OFFSET;
-    const uint32_t ints = save_and_disable_interrupts();
-    flash_range_erase(flash_target_offset, fileinfo.fsize);
+    uint32_t flash_target_offset = FLASH_TARGET_OFFSET;
+    const uint32_t erase_size =
+        (header.size + FLASH_SECTOR_SIZE - 1) & ~(FLASH_SECTOR_SIZE - 1);
+    uint32_t ints = save_and_disable_interrupts();
+    // Invalidate the old metadata before overwriting its ROM.
+    flash_range_erase(ROM_CACHE_OFFSET, FLASH_SECTOR_SIZE);
+    flash_range_erase(flash_target_offset, erase_size);
     restore_interrupts(ints);
 
-    if (FR_OK == f_open(&file, pathname, FA_READ)) {
+    bool ok = true;
+    for (size_t remaining = header.size; remaining;) {
         uint8_t buffer[FLASH_PAGE_SIZE];
+        memset(buffer, 0xff, sizeof(buffer));
+        const UINT count = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
+        UINT bytes_read = 0;
+        if (f_read(&file, buffer, count, &bytes_read) != FR_OK ||
+            bytes_read != count) {
+            ok = false;
+            break;
+        }
 
-        do {
-            f_read(&file, &buffer, FLASH_PAGE_SIZE, &bytes_read);
+        ints = save_and_disable_interrupts();
+        flash_range_program(flash_target_offset, buffer, sizeof(buffer));
+        restore_interrupts(ints);
 
-            if (bytes_read) {
-                const uint32_t ints = save_and_disable_interrupts();
-                flash_range_program(flash_target_offset, buffer, FLASH_PAGE_SIZE);
-                restore_interrupts(ints);
-
-                gpio_put(PICO_DEFAULT_LED_PIN, flash_target_offset >> 13 & 1);
-
-                flash_target_offset += FLASH_PAGE_SIZE;
-            }
-        } while (bytes_read != 0);
-
-        gpio_put(PICO_DEFAULT_LED_PIN, true);
+        gpio_put(PICO_DEFAULT_LED_PIN, flash_target_offset >> 13 & 1);
+        flash_target_offset += FLASH_PAGE_SIZE;
+        remaining -= count;
     }
     f_close(&file);
+
+    // Publish the metadata only after the complete ROM has been written.
+    if (ok) {
+        ints = save_and_disable_interrupts();
+        flash_range_program(ROM_CACHE_OFFSET,
+                            reinterpret_cast<const uint8_t *>(&header), sizeof(header));
+        restore_interrupts(ints);
+    }
+
     multicore_lockout_end_blocking();
-    // restore_interrupts(ints);
+    gpio_put(PICO_DEFAULT_LED_PIN, true);
 
-    strcpy(filename, fileinfo.fname);
-
-    is_gg = strstr(pathname, ".gg") != nullptr;
+    if (!ok || !load_cached_rom()) {
+        draw_text("ERROR: ROM write failed", window_x + 1, window_y + 2, 13, 1);
+        sleep_ms(1500);
+        return false;
+    }
     return true;
 }
 
@@ -384,7 +449,7 @@ void filebrowser(const char pathname[256], const char executables[11]) {
 
             // ESCAPE
             if (nespad_state & DPAD_SELECT || keyboard.select) {
-                return;
+                if (rom_size) return;
             }
 
             if (nespad_state & DPAD_DOWN || keyboard.down) {
@@ -439,10 +504,14 @@ void filebrowser(const char pathname[256], const char executables[11]) {
                 }
 
                 if (file_at_cursor.is_executable) {
-                    sprintf(tmp, "%s\\%s", basepath, file_at_cursor.filename);
-
-                    filebrowser_loadfile(tmp);
-                    return;
+                    char selected_path[256];
+                    const int len = snprintf(selected_path, sizeof(selected_path),
+                                             "%s\\%s", basepath, file_at_cursor.filename);
+                    if (len >= 0 && (size_t)len < sizeof(selected_path) &&
+                        filebrowser_loadfile(selected_path)) {
+                        return;
+                    }
+                    debounce = false;
                 }
             }
 
@@ -573,10 +642,9 @@ bool load() {
     } else {
         snprintf(pathname, sizeof(pathname), "SMS\\%s.save", filename);
     }
-    FRESULT fr = f_open(&file, pathname, FA_READ);
+    if (f_open(&file, pathname, FA_READ) != FR_OK) return false;
     system_load_state(&file);
-    UINT rb;
-    f_read(&file, &is_gg, sizeof(is_gg), &rb);
+    // The current cartridge metadata, not a save file, determines the console type.
     f_close(&file);
     return true;
 }
@@ -761,6 +829,7 @@ int main() {
     if (!apply_system_clock()) panic("Cannot set initial CPU clock");
     f_mount(&fs, "SD", 1);
     load_config();
+    load_cached_rom();
 
     sem_init(&vga_start_semaphore, 0, 1);
     multicore_launch_core1(render_core);
@@ -803,11 +872,12 @@ int main() {
 
         graphics_set_mode(TEXTMODE_DEFAULT);
         filebrowser(HOME_DIR, "sms,gg");
+        if (!rom_size) continue;
+        cart.type = is_gg ? TYPE_GG : TYPE_SMS;
+        cart.pages = (rom_size + 0x3fff) / 0x4000;
         graphics_set_mode(is_gg ? ( gg2x ? GG_160x144x4x3 : GG_160x144 ) : GRAPHICSMODE_DEFAULT);
         graphics_set_offset(0, by + (is_gg && gg2x ? -16 : 24));
         emu_system_init(AUDIO_FREQ);
-        cart.type = is_gg ? TYPE_GG : TYPE_SMS;
-        cart.pages = rom_size / 0x4000;
         system_reset();
 
         start_time = time_us_64();

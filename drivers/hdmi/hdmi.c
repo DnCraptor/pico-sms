@@ -203,7 +203,8 @@ static void __scratch_y("hdmi_driver") dma_handler_HDMI() {
             //рисуем сам видеобуфер+пространство справа
                 input_buffer = 48 + graphics_buffer + (y - graphics_buffer_shift_y) * graphics_buffer_width;
 
-                const uint8_t* input_buffer_end = input_buffer + graphics_buffer_width;
+                // GG viewport is 160 pixels wide; never cross into the next row.
+                const uint8_t* input_buffer_end = input_buffer + 160;
 
                 while (activ_buf_end > output_buffer) {
                     if (input_buffer < input_buffer_end) {
@@ -237,7 +238,8 @@ static void __scratch_y("hdmi_driver") dma_handler_HDMI() {
             //рисуем сам видеобуфер+пространство справа
                 input_buffer = 48 + graphics_buffer + (y - graphics_buffer_shift_y) * graphics_buffer_width;
 
-                const uint8_t* input_buffer_end = input_buffer + graphics_buffer_width;
+                // GG viewport is 160 pixels wide; never cross into the next row.
+                const uint8_t* input_buffer_end = input_buffer + 160;
 
                 if (graphics_buffer_shift_x < 0) input_buffer -= graphics_buffer_shift_x;
 
