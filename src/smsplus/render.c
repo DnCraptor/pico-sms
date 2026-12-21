@@ -310,6 +310,7 @@ void render_line(int line)
         }
     }
 
+    sms_osd_line(line, linebuf); /* main.cpp: Demo / REC text */
 }
 
 
@@ -614,7 +615,7 @@ void palette_sync(int index)
     // bitmap.pal.color[index][2] = b;
 
     // pixel[index] = MAKE_PIXEL(r, g, b);
-    graphics_set_palette(index, RGB888(r,g,b));
+    sms_palette_set(index, RGB888(r,g,b)); /* main.cpp: the CUSTOM palette */
 
     // bitmap.pal.dirty[index] = bitmap.pal.update = 1;
 }

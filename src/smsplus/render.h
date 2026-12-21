@@ -25,4 +25,8 @@ void load_render(FIL*);
 
 void vramMarkTileDirty(int tile);
 
+/* main.cpp */
+void sms_palette_set(int index, uint32_t rgb);
+void sms_osd_line(int line, uint8_t *dst);
+
 #endif /* _RENDER_H_ */

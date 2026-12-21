@@ -12,7 +12,7 @@ if (EXISTS ${picoVscode})
     include(${picoVscode})
 endif()
 # ====================================================================================
-cmake_minimum_required(VERSION 3.13)
+cmake_minimum_required(VERSION 3.22)
 set(PICO_BOARD_HEADER_DIRS ${CMAKE_CURRENT_LIST_DIR}/boards )
 set(PICO_PLATFORM "rp2350" CACHE STRING "Chip type")
 #set(PICO_PLATFORM "rp2040" CACHE STRING "Chip type")
@@ -54,11 +54,6 @@ pico_sdk_init()
 
 add_subdirectory(drivers/audio)
 
-add_subdirectory(drivers/ps2kbd)
-add_subdirectory(drivers/nespad)
-add_subdirectory(drivers/fatfs)
-add_subdirectory(drivers/sdcard)
-
 add_subdirectory(drivers/vga-nextgen)
 add_subdirectory(drivers/st7789)
 add_subdirectory(drivers/hdmi)
@@ -88,10 +83,15 @@ if( ${PICO_PLATFORM} MATCHES "rp2040" )
 		SET(BUILD_NAME "m1p1-${PROJECT_NAME}-252")
 	endif()
 else()
-    if (m1p2launcher)
-		pico_set_linker_script(${PROJECT_NAME} "${CMAKE_SOURCE_DIR}/memmap.ld")
-	endif()
 	if ( ${PICO_BOARD} MATCHES "murmulator2")
+		# As pico-gameboy / pico-gamate: boot2 sets QE in the flash
+		# (W25Q128FV*IG ships with QE=0, so the bootrom falls back to dual BBh
+		# reads) and re-enters quad XIP at a safe divider after flash writes.
+		# Runtime flash timing comes from clocks.c.
+		pico_define_boot_stage2(m2p2_flash_boot2 "${PICO_SDK_PATH}/src/rp2350/boot_stage2/boot2_w25q080.S")
+		target_compile_definitions(m2p2_flash_boot2 PRIVATE PICO_FLASH_SPI_CLKDIV=16 PICO_FLASH_SPI_RXDELAY=2)
+		pico_set_boot_stage2(${PROJECT_NAME} m2p2_flash_boot2)
+		target_compile_definitions(${PROJECT_NAME} PRIVATE PICO_EMBED_XIP_SETUP=1)
 		SET(BUILD_NAME "m2p2-${PROJECT_NAME}-252")
 	else()
 		SET(BUILD_NAME "m1p2-${PROJECT_NAME}-252")
@@ -107,32 +107,49 @@ pico_set_program_version(sms "2.1.6")
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)
 
+# Common (the pico-launcher submodule) owns the shared FATFS, SD, keyboard,
+# gamepad (NES, I2C, USB) and USB drivers and the file browser.  The emulator
+# keeps its own renderer, audio, clocks and cartridge loader.
+if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/launcher/src/resident_keyboard.h")
+	message(FATAL_ERROR "Initialize/update the pico-launcher submodule (git submodule update --init launcher)")
+endif()
+add_subdirectory(launcher EXCLUDE_FROM_ALL)
+string(REGEX MATCH "^[^-]+" launcher_profile "${BUILD_NAME}")
+ch_launcher_add_common(sms_common PROFILE "${launcher_profile}" HID ON)
+target_link_libraries(${PROJECT_NAME} PRIVATE sms_common)
+
 IF(TFT)
 	target_link_libraries(${PROJECT_NAME} PRIVATE st7789)
 	target_compile_definitions(${PROJECT_NAME} PRIVATE TFT)
 	SET(BUILD_NAME "${BUILD_NAME}-TFT")
 	IF(ILI9341)
 		SET(BUILD_NAME "${BUILD_NAME}-ILI9341")
+		set(launcher_video TFT-ILI9341)
 		target_compile_definitions(${PROJECT_NAME} PRIVATE ILI9341)
 	ELSE()
 		SET(BUILD_NAME "${BUILD_NAME}-ST7789")
+		set(launcher_video TFT-ST7789)
 	ENDIF()
 ELSEIF(HDMI)
 	target_link_libraries(${PROJECT_NAME} PRIVATE hdmi)
 	target_compile_definitions(${PROJECT_NAME} PRIVATE HDMI)
 	SET(BUILD_NAME "${BUILD_NAME}-HDMI")
+	set(launcher_video HDMI)
 ELSEIF(TV)
 	target_compile_definitions(${PROJECT_NAME} PRIVATE TV)
 	target_link_libraries(${PROJECT_NAME} PRIVATE tv)
 	SET(BUILD_NAME "${BUILD_NAME}-TV")
+	set(launcher_video TV)
 ELSEIF(SOFTTV)
 	target_compile_definitions(${PROJECT_NAME} PRIVATE SOFTTV)
 	target_link_libraries(${PROJECT_NAME} PRIVATE tv-software)
 	SET(BUILD_NAME "${BUILD_NAME}-TV-SOFT")
+	set(launcher_video TV-SOFT)
 ELSE()
 	target_compile_definitions(${PROJECT_NAME} PRIVATE VGA)
 	target_link_libraries(${PROJECT_NAME} PRIVATE vga-nextgen)
 	SET(BUILD_NAME "${BUILD_NAME}-VGA")
+	set(launcher_video VGA)
 ENDIF()
 
 IF(NOT I2S)
@@ -153,12 +170,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 		graphics
 		audio
 
-		nespad
-		sdcard
-		ps2kbd
-		fatfs
-
 		pico_runtime
+		pico_rand
         pico_stdlib
         pico_multicore
         hardware_dma
@@ -170,9 +183,26 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
         hardware_pwm
         hardware_flash
 
-		tinyusb_host tinyusb_board
+		tinyusb_board
 )
 
-#pico_set_linker_script(${PROJECT_NAME} "${CMAKE_SOURCE_DIR}/memmap.ld")
 target_link_options(${PROJECT_NAME} PRIVATE -Xlinker --print-memory-usage --data-sections --function-sections)
+# The built-in LED shows the SD card and flash erase/program work
+# (src/activity_led.c); XIP reads do not touch it.
+target_link_options(${PROJECT_NAME} PRIVATE
+	-Wl,--wrap=disk_initialize -Wl,--wrap=disk_read -Wl,--wrap=disk_write -Wl,--wrap=disk_ioctl
+	-Wl,--wrap=flash_range_erase -Wl,--wrap=flash_range_program)
+# The launcher's application ABI; the normal P2 UF2 contains a board/video-
+# matched, independently linked Resident (2 MiB is the minimum flash capacity
+# for the packed image).
+if (m1p2launcher AND NOT PICO_PLATFORM STREQUAL "rp2040")
+	ch_launcher_add_application_abi(${PROJECT_NAME} LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/memmap.ld")
+elseif (PICO_PLATFORM MATCHES "^rp2350(-arm-s)?$")
+	ch_launcher_add_application_abi(${PROJECT_NAME} EMBED_RESIDENT)
+	ch_launcher_add_resident(sms_resident INSTALLABLE
+		PROFILE "${launcher_profile}" VIDEO "${launcher_video}" HID ON FLASH_KIB 2048)
+	ch_launcher_embed_resident(${PROJECT_NAME} sms_resident)
+else()
+	ch_launcher_add_application_abi(${PROJECT_NAME})
+endif()
 pico_add_extra_outputs(${PROJECT_NAME})

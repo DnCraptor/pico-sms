@@ -4,3 +4,89 @@
 Murmulator devboard have MicroSD card slot, PS/2 keyboard input and VGA output
 
 Based on TotalSMS https://github.com/ITotalJustice/TotalSMS
+
+# pico-launcher
+
+The file browser and the SD, keyboard and gamepad services come from the
+`launcher` submodule (pico-launcher Common), as in the Game Boy, WonderSwan,
+Gamate, Supervision and NES emulators. Initialize it before building:
+
+```
+git submodule update --init launcher
+```
+
+A `.uf2` chosen in the browser is handed over to the launcher's Resident when
+the launcher started this firmware. RP2350 builds carry a matching Resident
+and install it once when started directly (BOOTSEL).
+
+# Controls
+
+NES/Dendy/SNES gamepads (two ports: SMS controller ports 1 and 2), USB
+gamepads (XInput, DualShock 4 / DualSense, HID pads) and the murmulator I2C
+joysticks on the NES connector are read by Common.
+
+| Gamepad / keyboard | Action |
+|---|---|
+| D-pad, arrows, W A S D, NumPad | D-pad |
+| A / B, Z O / X P | Buttons 1 / 2 (Swap AB in the menu) |
+| START, Enter | START (Game Gear) |
+| START + SELECT, Enter + Backspace | Menu |
+| SELECT + UP / DOWN | Move the picture up / down |
+| START + DOWN / START + UP | Quick save / load (current slot) |
+| Ctrl + F1..F8 / Alt + F1..F8 | Save / load slot 1..8 |
+| F6 | A random palette on the fly (shown only) |
+| F7 | A random CUSTOM palette, linked to the game |
+| F8 | Link the palette on screen to the game |
+| F9 | The console's colours |
+| F10 | Game -> browser -> settings -> game |
+| Ctrl + Home | Restart with the firmware's clocks (also: SELECT held at power-on) |
+| Ctrl + Alt + Del | Reboot |
+
+## File browser (pico-launcher Common)
+
+| Key / button | Action |
+|---|---|
+| Enter / START | Open folder / run cartridge (`.sms`, `.gg`) |
+| R / P | Record / play the input of the cartridge under the cursor |
+| SELECT / Backspace / Esc | Back to the previous cartridge |
+| Pad B / X | Demo of this folder |
+| F10 / START + SELECT | Settings |
+| F1 | Help (more keys) |
+
+## Menu (the murmHandheld order)
+Return to game, Save state, Load state, Reset to ROM select, Start recording
+game, Play recording game, Demo time / name OSD / timer OSD, Start Demo, the
+settings (Swap AB, GG 2x, VGA flash line/frame, Palette, Link palette to
+game, Clocks), Unlink all sticky game palettes, Hard Reset (Return to
+launcher when the launcher started this firmware) last. Items that need a
+running cartridge are grey without it. From the browser, Start / Play
+recording use the cartridge under the cursor.
+
+## Palette
+Original (the console's colours) or CUSTOM: the colours with their hue
+turned and their saturation scaled, brightness kept. A palette linked to a
+game (F7, F8, "Link palette to game") is in `/.config/sms/<game>.ini` and is
+used for that game only; the settings keep their own. "Unlink all sticky
+game palettes" moves the `.ini` files to `/.config/sms/unlinked/`.
+
+## Files
+Everything of the emulator is in `/.config/sms/` on the SD card: save
+states (`<cartridge>.save`, `<cartridge>_<slot>.save`), the settings
+(`<platform>/<video>/emulator.cfg`, with `clocks.cfg`), the game palettes and
+the recordings (`replay/<cartridge>.smr`). States and settings of older
+versions (`\SMS\*.save`, `\SMS\emulator.cfg`) are still read.
+
+## Recording and Demo
+A recording is the input of both pads and START from the cartridge's reset.
+A save state keeps the movie position: loading it during recording
+continues the movie from there. Demo plays the cartridges of a folder one
+after another for the "Demo time", with the name and the time left on screen.
+
+## Clocks
+Menu -> Clocks: CPU clock, voltage (RP2350) and flash speed, applied at once
+and saved when they work (replaces the former Overclocking item). The default
+is 252 MHz.
+
+## Activity LED
+The built-in LED is on only while the SD card is accessed or the flash is
+erased/programmed; reads through XIP leave it off.
