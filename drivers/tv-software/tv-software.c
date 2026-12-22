@@ -2,6 +2,7 @@
 //программный композит
 #include <stdio.h>
 #include "graphics.h"
+#include "fast_mem.h" // the line handler: no flash library calls
 #include "hardware/clocks.h"
 #include <stdalign.h>
 
@@ -177,7 +178,7 @@ void graphics_set_modeTV(tv_out_mode_t mode) {
     }
 
 
-    double color_freq;
+    double color_freq = 3.579545 * 1e6; // every c_freq of the switch below
     switch (tv_out_mode.c_freq) {
         case _3579545: color_freq = 3.579545 * 1e6;
             break;
@@ -247,7 +248,7 @@ void graphics_set_palette(uint8_t i, uint32_t color888) {
     const int cycle_size = 4;
     int8_t Y8 = ((int)(Y * video_mode.LVL_Y_MAX)) + base8;
 
-    uint32_t cd0_32, cd1_32;
+    uint32_t cd0_32 = 0, cd1_32 = 0; // every byte is set below; for -Wmaybe-uninitialized
     int8_t* cd0 = (int8_t*)&cd0_32;
     int8_t* cd1 = (int8_t*)&cd1_32;
 
@@ -436,7 +437,179 @@ void graphics_set_palette(uint8_t i, uint32_t color888) {
 
 
 //основная функция заполнения буферов видеоданных
-static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) {
+/* Real-time data out of XIP: a font read from flash in the line handler
+ * waited for the XIP cache (RP2040) */
+static uint8_t tv_font_6x8_sram[sizeof(font_6x8)];
+static uint8_t tv_textmode_palette_sram[sizeof(textmode_palette)];
+
+/* The samples of each pixel of a line. Every line maps pixels to samples
+ * the same way, so per mode the first sample and the samples of each pixel
+ * are tabled once and a line is written a pixel at a time: the per-sample
+ * loops did not fit a 64 us line on RP2040 and lines were shown twice.
+ * Pixels [0, fast) are written as 4 (8 in GG 2x) bytes at their first
+ * sample, the next pixel overwriting the extra ones; the rest exactly. The
+ * bytes are those of the per-sample loops (c_4[i % 4], i from the image
+ * start). */
+#define TV_STEP_PX 512
+typedef struct {
+    int key, n, fast;
+} tv_runs_t;
+static uint16_t tv_step_start[TV_STEP_PX], tv_step_run[TV_STEP_PX];
+static uint16_t tv_pair_start[TV_STEP_PX], tv_pair_run[TV_STEP_PX];
+static tv_runs_t tv_step_runs = { -1, 0, 0 }, tv_pair_runs = { -1, 0, 0 };
+
+static void __not_in_flash_func(tv_runs_close)(tv_runs_t* t, const uint16_t* start, const uint16_t* run,
+                                               const int n, const int count, const int key, const int width) {
+    int x = 0;
+    while (x < n && run[x] <= width && start[x] + width <= count) x++;
+    t->n = n;
+    t->fast = x;
+    t->key = key;
+}
+
+/* GRAPHICSMODE_DEFAULT, GG_160x144: next_ibuf from 0x100, minus di a sample */
+static void __noinline __not_in_flash_func(tv_runs_step)(const int count, const int di) {
+    const int key = count << 12 | di;
+    if (key == tv_step_runs.key) return;
+    int next = 0x100, id = 0, run = 0, first = 0;
+    for (int i = 0; i < count; i++) {
+        run++;
+        next -= di;
+        if (next <= 0) {
+            if (id < TV_STEP_PX - 1) {
+                tv_step_start[id] = (uint16_t)first;
+                tv_step_run[id++] = (uint16_t)run;
+                first = i + 1;
+                run = 0;
+            }
+            next += 0x100;
+        }
+    }
+    if (run) {
+        tv_step_start[id] = (uint16_t)first;
+        tv_step_run[id++] = (uint16_t)run;
+    }
+    tv_runs_close(&tv_step_runs, tv_step_start, tv_step_run, id, count, key, 4);
+}
+
+/* GG_160x144x4x3: the same step, once every two samples */
+static void __noinline __not_in_flash_func(tv_runs_pair)(const int count, const int di) {
+    const int key = count << 12 | di;
+    if (key == tv_pair_runs.key) return;
+    int next = 0x100, id = 0, run = 0, first = 0;
+    for (int i = 0; i < count; i += 2) {
+        run += (i + 1 < count) ? 2 : 1;
+        next -= di;
+        if (next <= 0) {
+            if (id < TV_STEP_PX - 1) {
+                tv_pair_start[id] = (uint16_t)first;
+                tv_pair_run[id++] = (uint16_t)run;
+                first = i + 2;
+                run = 0;
+            }
+            next += 0x100;
+        }
+    }
+    if (run) {
+        tv_pair_start[id] = (uint16_t)first;
+        tv_pair_run[id++] = (uint16_t)run;
+    }
+    tv_runs_close(&tv_pair_runs, tv_pair_start, tv_pair_run, id, count, key, 8);
+}
+
+static inline __attribute__((always_inline)) uint32_t tv_phase(uint32_t w, const unsigned st) {
+    const unsigned ph = (st & 3u) << 3;
+    return (w >> ph) | (w << ((32u - ph) & 31u));
+}
+
+/* One pixel as 4 bytes at its first sample */
+static inline __attribute__((always_inline)) void tv_px4(uint8_t* base, uint32_t w, const unsigned st) {
+    w = tv_phase(w, st);
+    uint8_t* p = base + st;
+    p[0] = (uint8_t)w;
+    w = (w >> 8) | (w << 24);
+    p[1] = (uint8_t)w;
+    w = (w >> 8) | (w << 24);
+    p[2] = (uint8_t)w;
+    w = (w >> 8) | (w << 24);
+    p[3] = (uint8_t)w;
+}
+
+/* Samples [st, st + count) of one colour, exactly */
+static inline __attribute__((always_inline)) void tv_px_exact(uint8_t* base, uint32_t w,
+                                                             const unsigned st, const unsigned count) {
+    w = tv_phase(w, st);
+    uint8_t* p = base + st;
+    for (unsigned i = 0; i < count; i++) {
+        p[i] = (uint8_t)w;
+        w = (w >> 8) | (w << 24);
+    }
+}
+
+/* Pixels [0, count) of a span, colour of pixel i = src[i] & 0x1F (the VDP
+ * colour without the sprite/priority markers), 4 bytes each */
+static void __noinline __not_in_flash_func(tv_px_span4)(uint8_t* base, const uint32_t* conv,
+                                                        const uint8_t* src, const uint16_t* start,
+                                                        const int count) {
+    for (int i = 0; i < count; i++)
+        tv_px4(base, conv[src[i] & 0x1F], start[i]);
+}
+
+/* The same with 8 bytes a pixel (GG 2x: 4..6 samples a pixel) */
+static void __noinline __not_in_flash_func(tv_px_span8)(uint8_t* base, const uint32_t* conv,
+                                                        const uint8_t* src, const uint16_t* start,
+                                                        const int count) {
+    for (int i = 0; i < count; i++) {
+        const unsigned st = start[i];
+        uint32_t w = tv_phase(conv[src[i] & 0x1F], st);
+        uint8_t* p = base + st;
+        p[0] = (uint8_t)w;
+        p[4] = (uint8_t)w;
+        w = (w >> 8) | (w << 24);
+        p[1] = (uint8_t)w;
+        p[5] = (uint8_t)w;
+        w = (w >> 8) | (w << 24);
+        p[2] = (uint8_t)w;
+        p[6] = (uint8_t)w;
+        w = (w >> 8) | (w << 24);
+        p[3] = (uint8_t)w;
+        p[7] = (uint8_t)w;
+    }
+}
+
+/* GRAPHICSMODE_DEFAULT and GG_160x144: pixel 0 the border (or the first
+ * byte when sx = 0), pixels sx+1 .. sx+w-1 the source from its next byte,
+ * the others the border, as the per-sample loop chose */
+static void __noinline __not_in_flash_func(tv_step_line)(uint8_t* base, const uint32_t* conv,
+                                                         const uint8_t* input, const int sx, const int w,
+                                                         const int count, const uint8_t c0) {
+    const int n = tv_step_runs.n, fast = tv_step_runs.fast;
+    const uint8_t* src = input + (sx ? 0 : 1);
+    const uint32_t border = conv[c0];
+    const uint32_t first = sx ? border : conv[input[0] & 0x1F];
+    if (n > 0) {
+        if (fast > 0) tv_px4(base, first, tv_step_start[0]);
+        else tv_px_exact(base, first, tv_step_start[0], tv_step_run[0]);
+    }
+    const int a = sx + 1 < n ? sx + 1 : n; // the left border: pixels [1, a)
+    if (a > 1)
+        tv_px_exact(base, border, tv_step_start[1], (a < n ? tv_step_start[a] : count) - tv_step_start[1]);
+    int b = sx + w < n ? sx + w : n; // the source: pixels [a, b)
+    if (b > a) {
+        const int f = b < fast ? b : fast;
+        if (f > a) tv_px_span4(base, conv, src, tv_step_start + a, f - a);
+        for (int x = f > a ? f : a; x < b; x++)
+            tv_px_exact(base, conv[src[x - sx - 1] & 0x1F], tv_step_start[x], tv_step_run[x]);
+    }
+    if (b < 1) b = 1;
+    if (b < n) // the right border to the line end
+        tv_px_exact(base, border, tv_step_start[b], count - tv_step_start[b]);
+}
+
+/* -funroll-loops (CMakeLists) makes this handler large in RAM; the pixel
+ * loops are in the kernels above and need no unrolling here. */
+static bool __attribute__((optimize("no-unroll-loops", "no-tree-loop-distribute-patterns")))
+__time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) {
     static uint dma_inx_out = 0;
     static uint lines_buf_inx = 0;
 
@@ -461,7 +634,9 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
         int dec_str = 0;
 
 
-        if (line_active == video_mode.N_lines) {
+        /* >=, not ==: a TV system switch (625 -> 525 lines) while the field
+         * is running left the counter past the new end, as in pico-gameboy */
+        if (line_active >= (uint32_t)video_mode.N_lines) {
             line_active = 0;
             frame_i++;
             input_buffer = graphics_buffer.data;
@@ -480,38 +655,38 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
                     case 0:
                     case 1:
                         //|___|--|___|--| type=1
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         output_buffer8 += video_mode.sync_size;
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         is_line_visible = false;
                         break;
 
                     case 2:
                         // ____|--|_|----type=2
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         output_buffer8 += video_mode.sync_size;
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
                     case 3:
                     case 4: //|_|----|_|---- type=0
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         output_buffer8 += (video_mode.H_len / 2) - (video_mode.sync_size / 2);
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
@@ -522,73 +697,73 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
                     case 310:
                     case 311:
                         //|_|----|_|---- type=0
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         output_buffer8 += (video_mode.H_len / 2) - (video_mode.sync_size / 2);
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
                     case 312:
                         //|_|---|____|--| type=3
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         output_buffer8 += (video_mode.H_len / 2) - (video_mode.sync_size / 2);
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         is_line_visible = false;
                         break;
                     case 313:
                     case 314:
                         //|___|--|___|--| type=1
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         output_buffer8 += video_mode.sync_size;
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         is_line_visible = false;
                         break;
                     case 315:
                     case 316:
                         //|_|----|_|---- type=0
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         output_buffer8 += (video_mode.H_len / 2) - (video_mode.sync_size / 2);
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
                     case 317:
                         //|_|---------type=4
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
                     case 622:
                         //|__|---|_|----type=5
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size);
                         output_buffer8 += video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size));
                         output_buffer8 += (video_mode.H_len / 2) - (video_mode.sync_size);
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
@@ -602,14 +777,14 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
                     case 1:
                     case 2:
                         //|_|----|_|---- type=0
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         output_buffer8 += (video_mode.H_len / 2) - (video_mode.sync_size / 2);
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
@@ -617,13 +792,13 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
                     case 4:
                     case 5:
                         //|___|--|___|--| type=1
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         output_buffer8 += video_mode.sync_size;
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         is_line_visible = false;
                         break;
                     case 6:
@@ -631,56 +806,56 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
                     case 8:
 
                         //|_|----|_|---- type=0
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         output_buffer8 += (video_mode.H_len / 2) - (video_mode.sync_size / 2);
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
 
                     case 262:
                         //|__|---|_|----type=5
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size);
                         output_buffer8 += video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size));
                         output_buffer8 += (video_mode.H_len / 2) - (video_mode.sync_size);
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
                     case 263:
                     case 264:
                         //|_|----|_|---- type=0
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         output_buffer8 += (video_mode.H_len / 2) - (video_mode.sync_size / 2);
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
                     case 265:
                         //
                         //|_|---|____|--| type=3
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         output_buffer8 += (video_mode.H_len / 2) - (video_mode.sync_size / 2);
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         is_line_visible = false;
                         break;
                     case 266:
@@ -688,48 +863,48 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
 
                         // PIO_VIDEO->txf[SM_video]=v_mode.NO_SYNC_TMPL|(v_mode.NO_SYNC_TMPL<<8);
                         //|___|--|___|--| type=1
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         output_buffer8 += video_mode.sync_size;
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         is_line_visible = false;
                         break;
                     case 268:
 
                         // ____|--|_|----type=2
-                        memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, (video_mode.H_len / 2) - video_mode.sync_size);
                         output_buffer8 += (video_mode.H_len / 2) - video_mode.sync_size;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL, video_mode.sync_size);
                         output_buffer8 += video_mode.sync_size;
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
                     case 269:
                     case 270:
                         //|_|----|_|---- type=0
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         output_buffer8 += (video_mode.H_len / 2) - (video_mode.sync_size / 2);
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len / 2) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
                     case 271:
 
                         //|_|---------type=4
-                        memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
+                        fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size / 2);
                         output_buffer8 += video_mode.sync_size / 2;
-                        memset(output_buffer8, video_mode.NO_SYNC_TMPL,
+                        fast_memset(output_buffer8, video_mode.NO_SYNC_TMPL,
                                (video_mode.H_len) - (video_mode.sync_size / 2));
                         is_line_visible = false;
                         break;
@@ -755,7 +930,7 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
             if (tv_out_mode.cb_sync_PI_shift_lines) {
                 if (tv_out_mode.cb_sync_PI_shift_half_frame) {
                     if ((line_active == 0) ||
-                        ((line_active == video_mode.N_lines / 2) && (
+                        ((line_active == (uint32_t)(video_mode.N_lines / 2)) && (
                              (tv_out_mode.N_lines == _625_lines) || (tv_out_mode.N_lines == _525_lines)))) {
                         dec_str += 2;
                         static bool is_inv;
@@ -785,7 +960,7 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
                         dec_str += 2;
                     } //нейтрализация сдвига фазы "лишней строки"(не кратной 4)
                     if ((tv_out_mode.N_lines == _625_lines) || (tv_out_mode.N_lines == _525_lines))
-                        if (line_active == video_mode.N_lines / 2) {
+                        if (line_active == (uint32_t)(video_mode.N_lines / 2)) {
                             g_str_index += 2;
                             dec_str += 2;
                         }
@@ -832,7 +1007,7 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
                     g_str_index -= 1;
                 } //нейтрализация сдвига фазы "лишней строки"(не кратной 4)
                 if ((tv_out_mode.N_lines == _625_lines) || (tv_out_mode.N_lines == _525_lines))
-                    if (line_active == video_mode.N_lines / 2) {
+                    if (line_active == (uint32_t)(video_mode.N_lines / 2)) {
                         dec_str ^= 2;
                         g_str_index -= 1;
                     }
@@ -843,18 +1018,18 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
 
         //ТВ строка с изображением
         if (is_line_visible) {
-            memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size);
-            memset(output_buffer8 + video_mode.sync_size, video_mode.NO_SYNC_TMPL,
+            fast_memset(output_buffer8, video_mode.SYNC_TMPL, video_mode.sync_size);
+            fast_memset(output_buffer8 + video_mode.sync_size, video_mode.NO_SYNC_TMPL,
                    video_mode.begin_img_shx - video_mode.sync_size);
             int post_img_clear = 60;
-            memset(output_buffer8 + (video_mode.H_len - post_img_clear), video_mode.NO_SYNC_TMPL, post_img_clear);
+            fast_memset(output_buffer8 + (video_mode.H_len - post_img_clear), video_mode.NO_SYNC_TMPL, post_img_clear);
 
 
             // // //цветовая вспышка
             int mul_sh = 19;
             if (tv_out_mode.c_freq == _4433619) mul_sh = 23; //сдвиг вспышки для более высокой частоты
-            if (li) memcpy(output_buffer8 + 0 + mul_sh * 4, cb[1], 40);
-            else memcpy(output_buffer8 + 0 + mul_sh * 4, cb[0], 40);
+            if (li) fast_memcpy(output_buffer8 + 0 + mul_sh * 4, cb[1], 40);
+            else fast_memcpy(output_buffer8 + 0 + mul_sh * 4, cb[0], 40);
 
             //цветовая вспышка V2
 
@@ -894,153 +1069,86 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
 
             if ((y >= 240) || (y < 0) || (input_buffer == NULL)) {
                 //вне изображения
-                memset(output_buffer8, video_mode.LVL_BLACK_TMPL, video_mode.img_W);
+                fast_memset(output_buffer8, video_mode.LVL_BLACK_TMPL, video_mode.img_W);
             }
             else {
                 //зона изображения
-                uint ibuf = 0;
-                int next_ibuf = 0x100;
 
-                uint32_t* out_buf32 = (uint32_t *)lines_buf[lines_buf_inx];
-                out_buf32 += video_mode.begin_img_shx / 4;
 
 
                 if (input_buffer != NULL)
                     switch (tv_out_mode.mode_bpp) {
                         case TEXTMODE_DEFAULT: {
+                            /* per glyph pixel 3 samples of c_4[bit % 4], as before;
+                             * the font and the palette from SRAM, the two colours
+                             * of a cell looked up once */
                             output_buffer8 += 8;
-                            for (int x = 0; x < TEXTMODE_COLS; x++) {
-                                const uint16_t offset = y / 8 * (TEXTMODE_COLS * 2) + x * 2;
-                                const uint8_t c = text_buffer[offset];
-                                const uint8_t colorIndex = text_buffer[offset + 1];
-                                uint8_t glyph_row = font_6x8[c * 8 + y % 8];
-
+                            const uint32_t* conv = conv_color[li];
+                            const uint8_t* cell = text_buffer + (y >> 3) * (TEXTMODE_COLS * 2);
+                            const int glyph_y = y & 7;
+                            for (int x = 0; x < TEXTMODE_COLS; x++, cell += 2) {
+                                const uint8_t colorIndex = cell[1];
+                                uint8_t glyph_row = tv_font_6x8_sram[cell[0] * 8 + glyph_y];
+                                const uint32_t fg = conv[tv_textmode_palette_sram[colorIndex & 0xf]];
+                                const uint32_t bg = conv[tv_textmode_palette_sram[colorIndex >> 4]];
                                 for (int bit = 6; bit--;) {
-                                    uint32_t cout32 = conv_color[li][glyph_row & 1
-                                                                         ? textmode_palette[colorIndex & 0xf]
-                                                                         //цвет шрифта
-                                                                         : textmode_palette[colorIndex >> 4] //цвет фона
-                                    ];
-                                    uint8_t* c_4 = (uint8_t*)&cout32;
-                                    *output_buffer8++ = c_4[bit % 4];
-                                    *output_buffer8++ = c_4[bit % 4];
-                                    *output_buffer8++ = c_4[bit % 4];
+                                    const uint8_t v = (uint8_t)((glyph_row & 1 ? fg : bg) >> ((bit & 3) << 3));
+                                    output_buffer8[0] = v;
+                                    output_buffer8[1] = v;
+                                    output_buffer8[2] = v;
+                                    output_buffer8 += 3;
                                     glyph_row >>= 1;
                                 }
                             }
                         }
                         break;
-                        case GRAPHICSMODE_DEFAULT: {
-                            graphics_buffer.shift_x = (320 - graphics_buffer.width) >> 1;
-                            uint8_t c0 = 0; // 200
-                            if (y < graphics_buffer.shift_y || y >= graphics_buffer.height+graphics_buffer.shift_y) {
-                                for (int i = 0; i < video_mode.img_W - d_end; i++) {
-                                    uint32_t cout32 = conv_color[li][c0];
-                                    uint8_t* c_4 = (uint8_t*)&cout32;
-                                    *output_buffer8++ = c_4[i % 4];
-                                }
-                            } else {
-                                //для 8-битного буфера
-                                uint8_t* input_buffer8 = input_buffer + (y-graphics_buffer.shift_y) * graphics_buffer.width;
-
-                                // todo bgcolor
-                                uint8_t color = graphics_buffer.shift_x ? c0 : *input_buffer8++ & 0x1F;
-                                uint32_t cout32 = conv_color[li][color];
-                                uint8_t* c_4 = (uint8_t*)&cout32;
-                                output_buffer8 += buffer_shift;
-
-                                int x = 0;
-
-                                for (int i = 0; i < video_mode.img_W - d_end; i++) {
-                                    *output_buffer8++ = c_4[i % 4];
-                                    next_ibuf -= di;
-                                    if (next_ibuf <= 0) {
-                                        x++;
-                                        if (x > graphics_buffer.shift_x && x < graphics_buffer.shift_x + graphics_buffer.width) {
-                                            color = *input_buffer8++  & 0x1F;
-                                            }
-                                        else {
-                                            color = c0; //200;
-                                        }
-                                        cout32 = conv_color[li][color];
-                                        next_ibuf += 0x100;
-                                    }
-                                }
-                            }
-                        }
-                        break;
+                        case GRAPHICSMODE_DEFAULT:
                         case GG_160x144: {
-                            graphics_buffer.shift_x = (320 - 160) >> 1;
-                            uint8_t c0 = 0; // 200
-                            if (y < graphics_buffer.shift_y || y >= graphics_buffer.height + graphics_buffer.shift_y) {
-                                for (int i = 0; i < video_mode.img_W - d_end; i++) {
-                                    uint32_t cout32 = conv_color[li][c0];
-                                    uint8_t* c_4 = (uint8_t*)&cout32;
-                                    *output_buffer8++ = c_4[i % 4];
-                                }
+                            const bool gg = tv_out_mode.mode_bpp == GG_160x144;
+                            const int w = gg ? 160 : (int)graphics_buffer.width;
+                            graphics_buffer.shift_x = (320 - w) >> 1;
+                            const uint8_t c0 = 0; // 200
+                            const int count = video_mode.img_W - d_end;
+                            const uint32_t* conv = conv_color[li];
+                            if (y < graphics_buffer.shift_y || y >= (int)graphics_buffer.height + graphics_buffer.shift_y) {
+                                tv_px_exact(output_buffer8, conv[c0], 0, count);
                             } else {
                                 //для 8-битного буфера
-                                uint8_t* input_buffer8 = 48 + input_buffer + (y - graphics_buffer.shift_y) * graphics_buffer.width;
-
-                                // todo bgcolor
-                                uint8_t color = graphics_buffer.shift_x ? c0 : *input_buffer8++ & 0x1F;
-                                uint32_t cout32 = conv_color[li][color];
-                                uint8_t* c_4 = (uint8_t*)&cout32;
+                                const uint8_t* input_buffer8 = (gg ? 48 : 0) + input_buffer +
+                                    (y - graphics_buffer.shift_y) * graphics_buffer.width;
                                 output_buffer8 += buffer_shift;
-
-                                int x = 0;
-
-                                for (int i = 0; i < video_mode.img_W - d_end; i++) {
-                                    *output_buffer8++ = c_4[i % 4];
-                                    next_ibuf -= di;
-                                    if (next_ibuf <= 0) {
-                                        x++;
-                                        if (x > graphics_buffer.shift_x && x < graphics_buffer.shift_x + 160)
-                                            color = *input_buffer8++  & 0x1F;
-                                        else
-                                            color = c0; // 200;
-                                        cout32 = conv_color[li][color];
-                                        next_ibuf += 0x100;
-                                    }
-                                }
+                                tv_runs_step(count, di);
+                                tv_step_line(output_buffer8, conv, input_buffer8, graphics_buffer.shift_x, w,
+                                             count, c0);
                             }
                         }
                         break;
                         case GG_160x144x4x3: {
                             graphics_buffer.shift_x = 0;
-                            uint8_t c0 = 0; // 200
-                            y = (y << 1) / 3;
-                            if (y < graphics_buffer.shift_y || y >= graphics_buffer.height + graphics_buffer.shift_y) {
-                                for (int i = 0; i < video_mode.img_W - d_end; i++) {
-                                    uint32_t cout32 = conv_color[li][c0];
-                                    uint8_t* c_4 = (uint8_t*)&cout32;
-                                    *output_buffer8++ = c_4[i % 4];
-                                }
+                            const uint8_t c0 = 0; // 200
+                            const int count = video_mode.img_W - d_end;
+                            const uint32_t* conv = conv_color[li];
+                            y = (y * 171) >> 8; // y * 2 / 3 for y < 240
+                            if (y < graphics_buffer.shift_y || y >= (int)graphics_buffer.height + graphics_buffer.shift_y) {
+                                tv_px_exact(output_buffer8, conv[c0], 0, count);
                             } else {
                                 //для 8-битного буфера
-                                uint8_t* input_buffer8 = 48 + input_buffer + (y - graphics_buffer.shift_y) * graphics_buffer.width;
-
-                                uint8_t color = *input_buffer8++ & 0x1F;
-                                uint32_t cout32 = conv_color[li][color];
-                                uint8_t* c_4 = (uint8_t*)&cout32;
+                                const uint8_t* input_buffer8 = 48 + input_buffer +
+                                    (y - graphics_buffer.shift_y) * graphics_buffer.width;
                                 output_buffer8 += buffer_shift;
-
-                                int x = 0;
-
-                                for (int i = 0; i < video_mode.img_W - d_end; i++) {
-                                    *output_buffer8++ = c_4[i++ % 4];
-                                    *output_buffer8++ = c_4[i % 4];
-                                    next_ibuf -= di;
-                                    if (next_ibuf <= 0) {
-                                        x++;
-                                        color = *input_buffer8++ & 0x1F;
-                                        cout32 = conv_color[li][color];
-                                        next_ibuf += 0x100;
-                                    }
-                                }
+                                /* one di step every two samples: each source pixel
+                                 * 2x wider, from the first byte on */
+                                tv_runs_pair(count, di);
+                                const int n = tv_pair_runs.n, fast = tv_pair_runs.fast;
+                                tv_px_span8(output_buffer8, conv, input_buffer8, tv_pair_start, fast);
+                                for (int x = fast; x < n; x++)
+                                    tv_px_exact(output_buffer8, conv[input_buffer8[x] & 0x1F],
+                                                tv_pair_start[x], tv_pair_run[x]);
                             }
                         }
                         break;
+                        default: // the other modes are not drawn by this driver
+                            break;
                     }
             }
         }
@@ -1064,6 +1172,8 @@ void graphics_set_buffer(uint8_t* buffer, const uint16_t width, const uint16_t h
 
 //выделение и настройка общих ресурсов - 4 DMA канала, PIO программ и 2 SM
 void graphics_init() {
+    memcpy(tv_font_6x8_sram, font_6x8, sizeof(tv_font_6x8_sram));
+    memcpy(tv_textmode_palette_sram, textmode_palette, sizeof(tv_textmode_palette_sram));
     //настройка PIO
     SM_video = pio_claim_unused_sm(PIO_VIDEO, true);
     //выделение  DMA каналов
@@ -1082,7 +1192,6 @@ void graphics_init() {
 
     uint offs_prg0 = 0;
     offs_prg0 = pio_add_program(PIO_VIDEO, &program_pio_TV);
-    uint16_t* conv_color16 = (uint16_t *)conv_color;
 
     pio_sm_config c_c = pio_get_default_sm_config();
 
