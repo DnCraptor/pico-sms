@@ -14,10 +14,10 @@ endif()
 # ====================================================================================
 cmake_minimum_required(VERSION 3.22)
 set(PICO_BOARD_HEADER_DIRS ${CMAKE_CURRENT_LIST_DIR}/boards )
-set(PICO_PLATFORM "rp2350" CACHE STRING "Chip type")
-#set(PICO_PLATFORM "rp2040" CACHE STRING "Chip type")
-#set(PICO_BOARD "murmulator" CACHE STRING "Board type")
-set(PICO_BOARD "murmulator2" CACHE STRING "Board type")
+#set(PICO_PLATFORM "rp2350" CACHE STRING "Chip type")
+set(PICO_PLATFORM "rp2040" CACHE STRING "Chip type")
+set(PICO_BOARD "murmulator" CACHE STRING "Board type")
+#set(PICO_BOARD "murmulator2" CACHE STRING "Board type")
 include(pico_sdk_import.cmake)
 
 project(sms C CXX ASM)
@@ -35,9 +35,9 @@ option(m1p2launcher "Enable m1p2-launcher support" OFF)
 endif()
 
 #set (m1p2launcher ON)
-set(I2S ON)
-set(HDMI ON)
-#set(SOFTTV ON)
+#set(I2S ON)
+#set(HDMI ON)
+set(SOFTTV ON)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -103,7 +103,7 @@ pico_set_program_name(sms "Sega Master System emulator by xrip for MURMULATOR 2.
 else()
 pico_set_program_name(sms "Sega Master System emulator by xrip for MURMULATOR 1.x board")
 endif()
-pico_set_program_version(sms "2.1.6")
+pico_set_program_version(sms "2.1.7")
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)
 
