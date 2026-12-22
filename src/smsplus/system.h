@@ -11,6 +11,10 @@
 #define TYPE_SMS            (0)
 #define TYPE_GG             (1)
 
+/* Cartridge mappers */
+#define MAPPER_SEGA         (0)     /* $FFFC-$FFFF */
+#define MAPPER_CODIES       (1)     /* Codemasters: $0000, $4000, $8000 */
+
 #define IS_GG               (cart.type == TYPE_GG)
 #define IS_SMS              (cart.type == TYPE_SMS)
 
@@ -63,6 +67,7 @@ typedef struct
     uint8 *rom;
     uint8 pages;
     uint8 type;
+    uint8 mapper;   /* MAPPER_SEGA or MAPPER_CODIES */
 }t_cart;
 
 /* Bitmap structure */

@@ -78,6 +78,8 @@ void sms_frame(int skip_render)
 }
 
 
+static void sms_mapper_codies_w(int address, int data);
+
 void sms_init(void)
 {
     cpu_reset();
@@ -117,6 +119,14 @@ void sms_reset(void)
     sms.fcr[1] = 0x00;
     sms.fcr[2] = 0x01;
     sms.fcr[3] = 0x00;
+
+    if(cart.mapper == MAPPER_CODIES)
+    {
+        /* banks 0, 1, 0 at reset (Genesis Plus GX) */
+        sms_mapper_codies_w(1, 0);
+        sms_mapper_codies_w(2, 1);
+        sms_mapper_codies_w(3, 0);
+    }
 }
 
 
@@ -132,7 +142,13 @@ void cpu_reset(void)
 void cpu_writemem16(int address, int data)
 {
     cpu_writemap[(address >> 13)][(address & 0x1FFF)] = data;
-    if(address >= 0xFFFC) sms_mapper_w(address & 3, data);
+    if(cart.mapper == MAPPER_CODIES)
+    {
+        /* Codemasters: $0000, $4000, $8000 select the banks of the three
+           16 KB slots (frame control registers 1..3, as Genesis Plus GX) */
+        if(!(address & 0x3FFF) && address < 0xC000) sms_mapper_w((address >> 14) + 1, data);
+    }
+    else if(address >= 0xFFFC) sms_mapper_w(address & 3, data);
 }
 
 /* Write to an I/O port */
@@ -260,8 +276,52 @@ int cpu_readport(int port)
 }
 
 
+/* Codemasters mapper: register 1 the bank at $0000 (the whole 16 KB, the
+   first 1 KB is not fixed), 2 at $4000 (bit 7: 8 KB cartridge RAM at
+   $A000-$BFFF, Ernie Els Golf), 3 at $8000 */
+static void sms_mapper_codies_w(int address, int data)
+{
+    uint8 page = (uint8)(data % cart.pages);
+    sms.fcr[address] = data;
+    switch(address)
+    {
+        case 1:
+            cpu_readmap[0] = &cart.rom[(page << 14) + 0x0000];
+            cpu_readmap[1] = &cart.rom[(page << 14) + 0x2000];
+            break;
+
+        case 2:
+            cpu_readmap[2] = &cart.rom[(page << 14) + 0x0000];
+            cpu_readmap[3] = &cart.rom[(page << 14) + 0x2000];
+            if(data & 0x80)
+            {
+                sms.save = 1;
+                cpu_readmap[5]  = &sms.sram[0x0000];
+                cpu_writemap[5] = &sms.sram[0x0000];
+            }
+            else
+            {
+                cpu_readmap[5]  = &cart.rom[((sms.fcr[3] % cart.pages) << 14) + 0x2000];
+                cpu_writemap[5] = sms.dummy;
+            }
+            break;
+
+        case 3:
+            cpu_readmap[4] = &cart.rom[(page << 14) + 0x0000];
+            if(!(sms.fcr[2] & 0x80))
+                cpu_readmap[5] = &cart.rom[(page << 14) + 0x2000];
+            break;
+    }
+}
+
 void sms_mapper_w(int address, int data)
 {
+    if(cart.mapper == MAPPER_CODIES)
+    {
+        sms_mapper_codies_w(address, data);
+        return;
+    }
+
     /* Calculate ROM page index */
     uint8 page = (data % cart.pages);
 

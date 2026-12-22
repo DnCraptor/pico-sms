@@ -150,7 +150,7 @@ void graphics_set_palette(uint8_t i, uint32_t color888) {
     uint16_t palette16_mask = 0xc0 << 8 | 0xc0;
 
     uint16_t* conv_color16 = (uint16_t *)conv_color;
-    conv_color16[i] = (c_hi << 8 | c_lo) & 0x3f3f | palette16_mask;
+    conv_color16[i] = ((c_hi << 8 | c_lo) & 0x3f3f) | palette16_mask;
 }
 
 
@@ -175,7 +175,7 @@ static void __scratch_x("tv_main_loop") main_video_loopTV() {
     while (dma_inx_out != dma_inx) {
         //режим VGA
         line_active++;
-        if (line_active == v_mode.N_lines) {
+        if (line_active == (uint32_t)v_mode.N_lines) {
             line_active = 0;
             frame_i++;
             input_buffer = graphics_buffer.data;
@@ -482,24 +482,52 @@ static void __scratch_x("tv_main_loop") main_video_loopTV() {
                 else*/
                 if (graphics_buffer.data)
                 switch (graphics_mode) {
+                    case GG_160x144: {
+                        /* the Game Gear window (rows 24..167, columns 48..207
+                         * of the SMS bitmap) 1:1 where the SMS picture is */
+                        const int row = y - graphics_buffer.shift_y;
+                        const uint8_t* src = input_buffer + row * graphics_buffer.width + 48;
+                        const bool inside = row >= 24 && row < 168;
+                        for (int x = graphics_buffer.shift_x + 48; x--;) *output_buffer++ = 200;
+                        for (int x = 0; x < 160; x++) *output_buffer++ = inside ? (src[x] & 0x1F) : 200;
+                        for (int x = graphics_buffer.shift_x + 48; x--;) *output_buffer++ = 200;
+                        break;
+                    }
+                    case GG_160x144x4x3: {
+                        /* the Game Gear window x2 across, x1.5 down */
+                        const int row = ((y * 171) >> 8) - graphics_buffer.shift_y; // y * 2 / 3
+                        const uint8_t* src = input_buffer + row * graphics_buffer.width + 48;
+                        if (row >= 24 && row < 168) {
+                            for (int x = 0; x < 160; x++) {
+                                const uint8_t c = src[x] & 0x1F;
+                                *output_buffer++ = c;
+                                *output_buffer++ = c;
+                            }
+                        } else {
+                            for (int x = 320; x--;) *output_buffer++ = 200;
+                        }
+                        break;
+                    }
                     default:
                     case GRAPHICSMODE_DEFAULT: {
                         //для 8-битного буфера
-                        uint8_t* input_buffer8 = input_buffer + y * graphics_buffer.width;
-                        if (input_buffer != NULL) {
-                            // TODO: shift_y, background_color
-                            for (uint x = graphics_buffer.shift_x; x--;) {
-                                *output_buffer++ = 200;
-                            }
+                        /* the rows of the bitmap from shift_y (rows past it were
+                         * read beyond the 256x192 buffer); the palette index
+                         * without the sprite/priority marker bits */
+                        const int row = y - graphics_buffer.shift_y;
+                        const bool inside = row >= 0 && row < (int)graphics_buffer.height;
+                        const uint8_t* input_buffer8 = input_buffer + row * graphics_buffer.width;
+                        // TODO: background_color
+                        for (uint x = graphics_buffer.shift_x; x--;) {
+                            *output_buffer++ = 200;
+                        }
 
-                            for (uint x = graphics_buffer.width; x--;) {
-                                *output_buffer++ = *input_buffer8 < 240 ? *input_buffer8 : 0;
-                                input_buffer8++;
-                            }
+                        for (uint x = 0; x < graphics_buffer.width; x++) {
+                            *output_buffer++ = inside ? (input_buffer8[x] & 0x1F) : 200;
+                        }
 
-                            for (uint x = graphics_buffer.shift_x; x--;) {
-                                *output_buffer++ = 200;
-                            }
+                        for (uint x = graphics_buffer.shift_x; x--;) {
+                            *output_buffer++ = 200;
                         }
                         break;
                     }

@@ -172,7 +172,7 @@ void graphics_init() {
     lcd_init(init_seq);
     gpio_put(TFT_LED_PIN, 1);
 
-    for (int i = 0; i < sizeof palette; i++) {
+    for (int i = 0; i < (int)(sizeof palette / sizeof palette[0]); i++) { // 256 entries, not 512 bytes
         graphics_set_palette(i, 0x0000);
     }
     clrScr(0);
@@ -180,7 +180,7 @@ void graphics_init() {
     create_dma_channel();
 }
 
-void inline graphics_set_mode(const enum graphics_mode_t mode) {
+inline void graphics_set_mode(const enum graphics_mode_t mode) {
     graphics_mode = -1;
     sleep_ms(16);
     clrScr(0);
@@ -228,7 +228,26 @@ void st7789_dma_pixels(const uint16_t* pixels, const uint num_pixels) {
     dma_channel_hw_addr(st7789_chan)->ctrl_trig = ctrl | DMA_CH0_CTRL_TRIG_INCR_READ_BITS;
 }
 
-void __inline __scratch_y("refresh_lcd") refresh_lcd() {
+/* One line of the picture: pad, width pixels of the SMS bitmap row (x2
+   when twice), pad, all in RGB565 through the palette */
+static inline __attribute__((always_inline)) void lcd_put_row(const uint8_t* src, const int pad,
+                                                              const int width, const bool twice,
+                                                              const uint16_t c0) {
+    for (int i = pad; i > 0; --i) st7789_lcd_put_pixel(pio, sm, c0);
+    for (int x = 0; x < width; ++x) {
+        const uint16_t c = palette[src[x] & 0x1F];
+        st7789_lcd_put_pixel(pio, sm, c);
+        if (twice) st7789_lcd_put_pixel(pio, sm, c);
+    }
+    for (int i = SCREEN_WIDTH - pad - width * (twice ? 2 : 1); i > 0; --i) st7789_lcd_put_pixel(pio, sm, c0);
+}
+
+static inline __attribute__((always_inline)) void lcd_put_blank(const uint16_t c0) {
+    for (int i = SCREEN_WIDTH; i > 0; --i) st7789_lcd_put_pixel(pio, sm, c0);
+}
+
+// main RAM, not SCRATCH_Y (the RP2040 core0 stack lives there)
+__inline void __not_in_flash("refresh_lcd") refresh_lcd() {
     switch (graphics_mode) {
         case TEXTMODE_DEFAULT:
             lcd_set_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
@@ -254,31 +273,55 @@ void __inline __scratch_y("refresh_lcd") refresh_lcd() {
             stop_pixels();
             break;
         case GRAPHICSMODE_DEFAULT: {
-            const uint8_t* bitmap = graphics_buffer;
+            /* the SMS 256x192 bitmap, centred (the per-line loops of the
+               padding never ended and moved y: a hang) */
             lcd_set_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
             start_pixels();
-            const uint8_t c0 = palette[0];
-            for (uint32_t y = 0; y < SCREEN_HEIGHT; ++y) {
-                if (y < 24 || y >= 216) {
-                    for (uint32_t x = 0; x < SCREEN_WIDTH; ++x) {
-                        st7789_lcd_put_pixel(pio, sm, c0);
-                    }
+            const uint16_t c0 = palette[0];
+            for (int y = 0; y < SCREEN_HEIGHT; ++y) {
+                const int row = y - (SCREEN_HEIGHT - 192) / 2;
+                if (row < 0 || row >= 192) lcd_put_blank(c0);
+                else lcd_put_row(graphics_buffer + row * graphics_buffer_width,
+                                 (SCREEN_WIDTH - 256) / 2, 256, false, c0);
+            }
+            stop_pixels();
+            break;
+        }
+        case GG_160x144: {
+            /* the Game Gear window (rows 24..167, columns 48..207 of the
+               SMS bitmap) 1:1, centred */
+            lcd_set_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+            start_pixels();
+            const uint16_t c0 = palette[0];
+            for (int y = 0; y < SCREEN_HEIGHT; ++y) {
+                const int row = y - (SCREEN_HEIGHT - 144) / 2;
+                if (row < 0 || row >= 144) lcd_put_blank(c0);
+                else lcd_put_row(graphics_buffer + (24 + row) * graphics_buffer_width + 48,
+                                 (SCREEN_WIDTH - 160) / 2, 160, false, c0);
+            }
+            stop_pixels();
+            break;
+        }
+        case GG_160x144x4x3: {
+            /* the Game Gear window x2 across, x1.5 down: 320x216, centred */
+            lcd_set_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+            start_pixels();
+            const uint16_t c0 = palette[0];
+            for (int y = 0; y < SCREEN_HEIGHT; ++y) {
+                const int line = y - (SCREEN_HEIGHT - 216) / 2;
+                if (line < 0 || line >= 216) {
+                    lcd_put_blank(c0);
                     continue;
                 }
-                y -= 24;
-                for (int i = (SCREEN_WIDTH - 256) >> 1; i;) {
-                    st7789_lcd_put_pixel(pio, sm, c0);
-                }
-                for (int x = 0; x < 256; ++x) {
-                    st7789_lcd_put_pixel(pio, sm, palette[*bitmap++ & 0x1F]);
-                }
-                for (int i = (SCREEN_WIDTH - 256) >> 1; i--;) {
-                    st7789_lcd_put_pixel(pio, sm, c0);
-                }
+                const int row = (line * 171) >> 8; // line * 2 / 3 for line < 240
+                lcd_put_row(graphics_buffer + (24 + row) * graphics_buffer_width + 48,
+                            (SCREEN_WIDTH - 320) / 2, 160, true, c0);
             }
-            // st7789_dma_pixels(graphics_buffer, i);
             stop_pixels();
+            break;
         }
+        default:
+            break;
     }
 
     // st7789_lcd_wait_idle(pio, sm);

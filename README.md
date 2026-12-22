@@ -35,7 +35,7 @@ joysticks on the NES connector are read by Common.
 |---|---|
 | D-pad, arrows, W A S D, NumPad | D-pad |
 | A / B, Z O / X P | Buttons 1 / 2 (Swap AB in the menu) |
-| START, Enter | START (Game Gear) |
+| START, Enter | START (Game Gear); PAUSE on release (Master System) |
 | START + SELECT, Enter + Backspace | Menu |
 | SELECT + UP / DOWN | Move the picture up / down |
 | START + DOWN / START + UP | Quick save / load (current slot) |
@@ -75,9 +75,22 @@ game (F7, F8, "Link palette to game") is in `/.config/sms/<game>.ini` and is
 used for that game only; the settings keep their own. "Unlink all sticky
 game palettes" moves the `.ini` files to `/.config/sms/unlinked/`.
 
+## Cartridges
+`.sms` and `.gg` images. Cartridge facts the image does not carry are taken
+by its CRC32 from the game list of Genesis Plus GX: the Codemasters mapper
+(Micro Machines 1 and 2, Cosmic Spacehead, Dropzone, Fantastic Dizzy, Pete
+Sampras Tennis, Ernie Els Golf with its cartridge RAM and others) and the
+Game Gear images of Master System games, which the Game Gear runs in its SMS
+mode (SMS palette and 256x192 picture, START is PAUSE). The battery RAM of a
+cartridge is kept in `/.config/sms/<cartridge>.sav`: written once the game
+changed it, when the menu or the browser opens and every 5 seconds (not
+during the Demo or a replay). The Game Gear window (1:1 or "GG 2x") is
+shown on HDMI, VGA, TV, TV-SOFT and TFT.
+
 ## Files
 Everything of the emulator is in `/.config/sms/` on the SD card: save
-states (`<cartridge>.save`, `<cartridge>_<slot>.save`), the settings
+states (`<cartridge>.save`, `<cartridge>_<slot>.save`), the battery RAM of
+the cartridges (`<cartridge>.sav`), the settings
 (`<platform>/<video>/emulator.cfg`, with `clocks.cfg`), the game palettes and
 the recordings (`replay/<cartridge>.smr`). States and settings of older
 versions (`\SMS\*.save`, `\SMS\emulator.cfg`) are still read.

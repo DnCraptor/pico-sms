@@ -87,7 +87,6 @@ uint8 *getCache(int tile, int attr) {
     int n, i, x, y, c;
     int b0, b1, b2, b3;
     int i0, i1, i2, i3;
-	int p;
 	//See if we have this in cache.
 	if (cachePtr[tile+(attr<<9)]!=-1) return &cacheStore[cachePtr[tile+(attr<<9)]];
 
@@ -389,7 +388,7 @@ void render_bg_sms(int line)
     {
         int x, c, a;
 
-        char *p = &linebuf[(0 - shift)+(column << 3)];
+        uint8 *p = &linebuf[(0 - shift)+(column << 3)];
 
         attr = nt[(column + nt_scroll) & 0x1F];
 
@@ -597,17 +596,19 @@ void palette_sync(int index)
 {
     int r, g, b;
 
+    /* every bit of the colour: Game Gear 4 bits a channel (GGGGRRRR,
+       ----BBBB), Master System 2 bits (--BBGGRR), scaled to 0..255 */
     if(IS_GG)
     {
-        r = ((vdp.cram[(index << 1) | 0] >> 1) & 7) << 5;
-        g = ((vdp.cram[(index << 1) | 0] >> 5) & 7) << 5;
-        b = ((vdp.cram[(index << 1) | 1] >> 1) & 7) << 5;
+        r = (vdp.cram[(index << 1) | 0] & 0x0F) * 17;
+        g = (vdp.cram[(index << 1) | 0] >> 4) * 17;
+        b = (vdp.cram[(index << 1) | 1] & 0x0F) * 17;
     }
     else
     {
-        r = ((vdp.cram[index] >> 0) & 3) << 6;
-        g = ((vdp.cram[index] >> 2) & 3) << 6;
-        b = ((vdp.cram[index] >> 4) & 3) << 6;
+        r = ((vdp.cram[index] >> 0) & 3) * 85;
+        g = ((vdp.cram[index] >> 2) & 3) * 85;
+        b = ((vdp.cram[index] >> 4) & 3) * 85;
     }
 
     // bitmap.pal.color[index][0] = r;

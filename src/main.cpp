@@ -23,6 +23,7 @@ extern "C" {
 #include "audio.h"
 #include "activity_led.h"
 #include "clocks.h"
+#include "cart_db.h"
 
 #include "nespad.h"
 #include "ff.h"
@@ -98,7 +99,8 @@ static void sms_install_resident() {
 #endif
 
 // The ROM survives power-off in flash; its metadata must survive as well.
-bool is_gg = false;
+bool is_gg = false;               // the console runs as a Game Gear (not in its SMS mode)
+static bool rom_file_gg = false;  // a .gg image
 char filename[256] = {};
 static size_t rom_size = 0;
 static char rom_dir[256];              // the directory of the loaded cartridge (main: \SMS)
@@ -129,7 +131,7 @@ static bool valid_rom_size(size_t size) {
 
 static bool load_cached_rom() {
     rom_size = 0;
-    is_gg = false;
+    is_gg = rom_file_gg = false;
     filename[0] = '\0';
 
     if (!valid_rom_size(1)) return false;
@@ -141,7 +143,7 @@ static bool load_cached_rom() {
     }
 
     rom_size = header->size;
-    is_gg = header->type == TYPE_GG;
+    is_gg = rom_file_gg = header->type == TYPE_GG;
     strcpy(filename, header->name);
     return true;
 }
@@ -1707,12 +1709,14 @@ static bool menu_item_available(const MenuItem &item, const bool running) {
 
 static void menu_draw_frame() {
     clrScr(0);
-    char footer[TEXTMODE_COLS];
-    snprintf(footer, TEXTMODE_COLS, ":: %s ::", PICO_PROGRAM_NAME);
-    draw_text(footer, TEXTMODE_COLS / 2 - strlen(footer) / 2, 0, 11, 1);
-    snprintf(footer, TEXTMODE_COLS, ":: %s build %s %s ::", PICO_PROGRAM_VERSION_STRING, __DATE__,
+    char line[TEXTMODE_COLS + 48]; // cut to the screen width
+    snprintf(line, sizeof(line), ":: %s ::", PICO_PROGRAM_NAME);
+    line[TEXTMODE_COLS - 1] = '\0';
+    draw_text(line, TEXTMODE_COLS / 2 - strlen(line) / 2, 0, 11, 1);
+    snprintf(line, sizeof(line), ":: %s build %s %s ::", PICO_PROGRAM_VERSION_STRING, __DATE__,
              __TIME__);
-    draw_text(footer, TEXTMODE_COLS / 2 - strlen(footer) / 2, TEXTMODE_ROWS - 1, 11, 1);
+    line[TEXTMODE_COLS - 1] = '\0';
+    draw_text(line, TEXTMODE_COLS / 2 - strlen(line) / 2, TEXTMODE_ROWS - 1, 11, 1);
 }
 
 static void __noinline menu_message(const char *text) {
@@ -1724,7 +1728,10 @@ static void __noinline menu_message(const char *text) {
 
 /* The settings: START+SELECT in the game (running), F10 / Menu in the
    browser.  reboot: back to the browser or a new cartridge start. */
+static void sram_flush();
+
 void __noinline menu(bool running = true) {
+    if (running) sram_flush(); // the game's battery RAM before anything else
     bool exit = false;
     graphics_set_mode(TEXTMODE_DEFAULT);
     menu_draw_frame();
@@ -1939,10 +1946,68 @@ void __time_critical_func(render_core)() {
 int frame, frame_cnt = 0;
 int frame_timer_start = 0;
 
+/* ------------------------------------------------------------------------
+ * Battery-backed cartridge RAM: /.config/sms/<cartridge>.sav, the 32 KB the
+ * cartridge can map (SEGA $8000-$BFFF, Codemasters $A000-$BFFF). Loaded at
+ * the cartridge's reset; written once the game enabled the RAM and its
+ * contents changed: when the menu or the browser opens and every 5 s, not
+ * during the Demo or a replay.
+ * ---------------------------------------------------------------------- */
+static uint32_t sram_saved_hash = 0;
+
+static uint32_t sram_hash() {
+    const uint32_t *w = (const uint32_t *)sms.sram;
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < sizeof(sms.sram) / 4; ++i) h = (h ^ w[i]) * 16777619u;
+    return h;
+}
+
+static void sram_path(char *path, size_t size) {
+    snprintf(path, size, CONFIG_DIR "/%s.sav", filename);
+}
+
+/* smsplus/system.c: system_reset() */
 void system_load_sram(void) {
+    memset(sms.sram, 0, sizeof(sms.sram));
+    if (filename[0]) {
+        static FIL f;
+        char path[sizeof(filename) + 24];
+        sram_path(path, sizeof(path));
+        if (f_open(&f, path, FA_READ) == FR_OK) {
+            UINT rb;
+            f_read(&f, sms.sram, sizeof(sms.sram), &rb);
+            f_close(&f);
+        }
+    }
+    sram_saved_hash = sram_hash();
+}
+
+static void sram_flush() {
+    if (!rom_size || !sms.save || demo_active || replay_mode == REPLAY_PLAYBACK) return;
+    const uint32_t hash = sram_hash();
+    if (hash == sram_saved_hash) return;
+    config_mkdirs();
+    static FIL f;
+    char path[sizeof(filename) + 24];
+    sram_path(path, sizeof(path));
+    if (f_open(&f, path, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return;
+    UINT wb;
+    const FRESULT fr = f_write(&f, sms.sram, sizeof(sms.sram), &wb);
+    if (f_close(&f) == FR_OK && fr == FR_OK && wb == sizeof(sms.sram))
+        sram_saved_hash = hash;
 }
 
 static int audio_buffer[AUDIO_FREQ / 60];
+
+/* START as the Master System's PAUSE: a press seen in the game */
+static bool start_was = false, start_press = false, start_combo = false;
+
+/* After the menu, the browser and a cartridge start: a START held there is
+   not a press in the game */
+static void pause_input_resync() {
+    start_was = gamepad1_bits.start || gamepad2_bits.start;
+    start_press = start_combo = false;
+}
 
 /* The console's input of one frame (core0, before sms_frame): recorded or
    replayed; quick save / load and the picture offset (SELECT + UP / DOWN) */
@@ -1966,7 +2031,29 @@ static void frame_input() {
                          (p.right ? INPUT_RIGHT : 0) | (p.a ? INPUT_BUTTON1 : 0) | (p.b ? INPUT_BUTTON2 : 0));
     };
     uint8_t b1 = buttons(pad1), b2 = buttons(pad2);
-    uint8_t system = (uint8_t)(pad1.start || pad2.start ? INPUT_START : 0);
+    uint8_t system;
+    if (cart.type == TYPE_GG) {
+        system = (uint8_t)(pad1.start || pad2.start ? INPUT_START : 0);
+    } else {
+        /* Master System (and the Game Gear in its SMS mode): START is the
+           PAUSE button, one pulse when START is released after a press in
+           the game alone (not START+SELECT, the menu, nor START+UP/DOWN,
+           the quick save, nor a START held from the menu or the browser) */
+        const input_bits_t &raw1 = gamepad1_bits, &raw2 = gamepad2_bits;
+        const bool start = raw1.start || raw2.start;
+        const bool other = raw1.select || raw1.up || raw1.down || raw2.select;
+        system = 0;
+        if (start && !start_was) {
+            start_press = true;
+            start_combo = false;
+        }
+        if (start && other) start_combo = true;
+        if (!start && start_was && start_press) {
+            if (!start_combo) system = INPUT_PAUSE;
+            start_press = false;
+        }
+        start_was = start;
+    }
     replay_frame_input(b1, b2, system);
     input.pad[0] = b1;
     input.pad[1] = b2;
@@ -1976,7 +2063,14 @@ static void frame_input() {
 static bool __noinline start_game() {
     if (!rom_size || rom_image_damaged) return false;
     cart.rom = (uint8_t *) rom;
+    /* By the CRC32 of the image (Genesis Plus GX game list): the
+       Codemasters mapper, and Game Gear images of Master System games that
+       the Game Gear runs in its SMS mode (SMS palette and 256x192 picture,
+       START is the PAUSE button) */
+    const uint32_t crc = cart_crc32(cart.rom, rom_size);
+    is_gg = rom_file_gg && !cart_crc_listed(ggms_crc, count_of(ggms_crc), crc);
     cart.type = is_gg ? TYPE_GG : TYPE_SMS;
+    cart.mapper = cart_crc_listed(codies_crc, count_of(codies_crc), crc) ? MAPPER_CODIES : MAPPER_SEGA;
     cart.pages = (rom_size + 0x3fff) / 0x4000;
     graphics_game_mode();
     emu_system_init(AUDIO_FREQ);
@@ -1989,6 +2083,7 @@ static bool __noinline start_game() {
     replay_start_mode = REPLAY_START_NONE;
     osd_set(nullptr);
     input.pad[0] = input.pad[1] = input.system = 0;
+    pause_input_resync();
     return true;
 }
 
@@ -2085,6 +2180,7 @@ int main() {
         }
 
         bool direct_start = false; // the next cartridge starts without the browser
+        unsigned sram_frames = 0;
         start_time = time_us_64();
         while (!reboot) {
             handle_palette_hotkeys();
@@ -2093,6 +2189,7 @@ int main() {
                 const uint32_t generation = game_load_generation;
                 const uint64_t browser_started_at = time_us_64();
                 replay_stop(); // the browser remounts FatFs: the movie is finished first
+                sram_flush();
                 filebrowser(true);
                 if (fb_action == FB_DEMO) {
                     demo_requested = false;
@@ -2132,6 +2229,7 @@ int main() {
                 }
                 palette_apply();
                 graphics_game_mode();
+                pause_input_resync();
             }
 
             const uint8_t fx = fxPressedV;
@@ -2144,10 +2242,15 @@ int main() {
 
             frame_input();
             sms_frame(0);
+            if (++sram_frames >= 300) { // the battery RAM every 5 s, when it changed
+                sram_frames = 0;
+                sram_flush();
+            }
 
             if (gamepad1_bits.start && gamepad1_bits.select) {
                 const uint64_t menu_started_at = time_us_64();
                 menu(true);
+                pause_input_resync();
                 if (reboot) {
                     direct_start = menu_relaunch_rom; // Start Demo: demo_requested
                     continue;
