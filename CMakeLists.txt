@@ -197,7 +197,7 @@ target_link_options(${PROJECT_NAME} PRIVATE
 # for the packed image).
 if (m1p2launcher AND NOT PICO_PLATFORM STREQUAL "rp2040")
 	ch_launcher_add_application_abi(${PROJECT_NAME} LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/memmap.ld")
-elseif (PICO_PLATFORM MATCHES "^rp2350(-arm-s)?$")
+elseif (PICO_PLATFORM MATCHES "^(rp2040|rp2350(-arm-s)?)$")
 	ch_launcher_add_application_abi(${PROJECT_NAME} EMBED_RESIDENT)
 	ch_launcher_add_resident(sms_resident INSTALLABLE
 		PROFILE "${launcher_profile}" VIDEO "${launcher_video}" HID ON FLASH_KIB 2048)
