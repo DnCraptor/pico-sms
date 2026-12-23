@@ -21,6 +21,9 @@ set(PICO_BOARD "murmulator" CACHE STRING "Board type")
 include(pico_sdk_import.cmake)
 
 project(sms C CXX ASM)
+# one place for the version: menu footer (PICO_PROGRAM_VERSION_STRING),
+# binary info and the output file name
+set(PICO_SMS_VERSION "2.1.8")
 
 option(I2S "Enable I2S sound" OFF)
 option(I2S_CS4334 "Enable I2S CS4334 sound" OFF)
@@ -103,7 +106,7 @@ pico_set_program_name(sms "Sega Master System emulator by xrip for MURMULATOR 2.
 else()
 pico_set_program_name(sms "Sega Master System emulator by xrip for MURMULATOR 1.x board")
 endif()
-pico_set_program_version(sms "2.1.7")
+pico_set_program_version(sms "${PICO_SMS_VERSION}")
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)
 
@@ -169,7 +172,7 @@ ELSE()
 	SET(BUILD_NAME "${BUILD_NAME}-I2S")
 ENDIF()
 
-SET(BUILD_NAME "${BUILD_NAME}-2.2.0")
+SET(BUILD_NAME "${BUILD_NAME}-${PICO_SMS_VERSION}")
 
 set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "${BUILD_NAME}")
 
