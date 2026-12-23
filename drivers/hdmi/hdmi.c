@@ -165,6 +165,20 @@ static void pio_set_x(PIO pio, const int sm, uint32_t v) {
 }
 
 
+/* The backplane (RP2350): a line with the Game Gear window at cells
+ * 80..239 (src: its 160 pixels, NULL above and below it).  Not in scratch Y:
+ * the handler fills it. */
+static void __noinline __not_in_flash_func(hdmi_backplane_line)(uint8_t* out, const uint8_t* bp,
+                                                                const uint8_t* src) {
+    if (!src) {
+        for (int i = 0; i < SCREEN_WIDTH; i++) out[i] = bp[i];
+        return;
+    }
+    for (int i = 0; i < 80; i++) *out++ = bp[i];
+    for (int i = 0; i < 160; i++) *out++ = src[i] & 0x1F;
+    for (int i = 240; i < SCREEN_WIDTH; i++) *out++ = bp[i];
+}
+
 static void __scratch_y("hdmi_driver") dma_handler_HDMI() {
     // An IRQ pending on core 1 before a restart must not advance the raster.
     if (!(dma_hw->ints0 & (1u << dma_chan_ctrl))) return;
@@ -221,6 +235,14 @@ static void __scratch_y("hdmi_driver") dma_handler_HDMI() {
             }
             case GG_160x144: {
                 graphics_buffer_shift_x = (320 - 160) >> 1;
+                const uint8_t* const bp_cells = backplane_cells;
+                if (bp_cells) {
+                    const int r = y - BACKPLANE_WINDOW_Y;
+                    hdmi_backplane_line(output_buffer, bp_cells + y * BACKPLANE_W,
+                                        r >= 0 && r < 144 ? graphics_buffer + (24 + r) * graphics_buffer_width + 48
+                                                          : NULL);
+                    break;
+                }
             //заполняем пространство сверху и снизу графического буфера
                 if (false || (graphics_buffer_shift_y > y) || (y >= (graphics_buffer_shift_y + graphics_buffer_height))
                     || (graphics_buffer_shift_x >= SCREEN_WIDTH) || (

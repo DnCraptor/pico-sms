@@ -577,6 +577,76 @@ static void __noinline __not_in_flash_func(tv_px_span8)(uint8_t* base, const uin
     }
 }
 
+#if PICO_RP2350
+/* The backplane around the Game Gear window, as in pico-gameboy: the cell
+ * column of every sample of the active line, for the picture of gg_samples
+ * samples from lead, gw cells from cell gx (RP2350: divisions are fast). */
+static uint16_t bp_col[1024];
+static int bp_col_key = -1;
+
+static void __not_in_flash_func(bp_prepare_columns)(const int img_W, const int lead, const int gg_samples,
+                                                    const int gx, const int gw) {
+    const int key = img_W << 20 ^ lead << 10 ^ gg_samples ^ gw << 28;
+    if (key == bp_col_key) return;
+    for (int i = 0; i < img_W && i < 1024; i++) {
+        const int num = (i - lead) * gw;
+        int col = gx + (num >= 0 ? num / gg_samples : -((-num + gg_samples - 1) / gg_samples));
+        bp_col[i] = col < 0 ? 0 : col >= BACKPLANE_W ? BACKPLANE_W - 1 : col;
+    }
+    bp_col_key = key;
+}
+
+static inline __attribute__((always_inline)) uint8_t* bp_samples(uint8_t* out, int i, const int end,
+                                                                 const uint8_t* cells, const uint32_t* conv) {
+    int prev = -1;
+    uint32_t cout = 0;
+    for (; i < end; i++) {
+        const int c = bp_col[i];
+        if (c != prev) {
+            prev = c;
+            cout = conv[cells[c]];
+        }
+        *out++ = ((const uint8_t *)&cout)[i & 3];
+    }
+    return out;
+}
+
+/* A line of the Game Gear window with the backplane: square pixels (as the
+ * 2x Game Boy picture of pico-gameboy), the cells around them */
+static void __noinline __not_in_flash_func(tv_backplane_line)(uint8_t* out, const uint8_t* bp, const uint32_t* conv,
+                                                              const uint8_t* src, const int img_W_full) {
+    const int w = 160;
+    const int di_sq = (tv_out_mode.c_freq == _4433619) ? 107 : 111;
+    int gg_samples = (w * 0x100 + di_sq - 1) / di_sq;
+    if (gg_samples > img_W_full) gg_samples = img_W_full;
+    int lead = ((img_W_full - gg_samples) / 2) & ~3;
+    if (lead < 0) lead = 0;
+    const int img_W = img_W_full < 1024 ? img_W_full : 1024;
+    bp_prepare_columns(img_W, lead, gg_samples, (BACKPLANE_W - w) / 2, w);
+    if (!src) {
+        bp_samples(out, 0, img_W, bp, conv);
+        return;
+    }
+    const int di_gg = (w * 0x100 + gg_samples - 1) / gg_samples;
+    int count = gg_samples;
+    if (lead + count > img_W) count = img_W - lead;
+    out = bp_samples(out, 0, lead, bp, conv);
+    uint8_t color = *src++ & 0x1F;
+    uint32_t cout32 = conv[color];
+    int x = 0, acc = 0x100;
+    for (int i = 0; i < count; i++) {
+        *out++ = ((const uint8_t *)&cout32)[(lead + i) & 3];
+        acc -= di_gg;
+        if (acc <= 0) {
+            if (++x < w) color = *src++ & 0x1F;
+            cout32 = conv[color];
+            acc += 0x100;
+        }
+    }
+    bp_samples(out, lead + count, img_W, bp, conv);
+}
+#endif
+
 /* GRAPHICSMODE_DEFAULT and GG_160x144: pixel 0 the border (or the first
  * byte when sx = 0), pixels sx+1 .. sx+w-1 the source from its next byte,
  * the others the border, as the per-sample loop chose */
@@ -1105,6 +1175,18 @@ __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) {
                         case GRAPHICSMODE_DEFAULT:
                         case GG_160x144: {
                             const bool gg = tv_out_mode.mode_bpp == GG_160x144;
+#if PICO_RP2350
+                            const uint8_t* const bp_cells = backplane_cells;
+                            if (gg && bp_cells) {
+                                // the backplane: the window at field rows 48..191
+                                const int r = y - BACKPLANE_WINDOW_Y;
+                                tv_backplane_line(output_buffer8, bp_cells + y * BACKPLANE_W, conv_color[li],
+                                                  (r >= 0 && r < 144) ? input_buffer + (24 + r) * graphics_buffer.width + 48
+                                                                      : NULL,
+                                                  video_mode.img_W);
+                                break;
+                            }
+#endif
                             const int w = gg ? 160 : (int)graphics_buffer.width;
                             graphics_buffer.shift_x = (320 - w) >> 1;
                             const uint8_t c0 = 0; // 200

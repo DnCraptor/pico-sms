@@ -62,8 +62,8 @@ joysticks on the NES connector are read by Common.
 ## Menu (the murmHandheld order)
 Return to game, Save state, Load state, Reset to ROM select, Start recording
 game, Play recording game, Demo time / name OSD / timer OSD, Start Demo, the
-settings (Swap AB, GG 2x, VGA flash line/frame, Palette, Link palette to
-game, Clocks), Unlink all sticky game palettes, Hard Reset (Return to
+settings (Swap AB, GG 2x, GG backplane and GG skin on RP2350, VGA flash
+line/frame, Palette, Link palette to game, Clocks), Unlink all sticky game palettes, Hard Reset (Return to
 launcher when the launcher started this firmware) last. Items that need a
 running cartridge are grey without it. From the browser, Start / Play
 recording use the cartridge under the cursor.
@@ -87,11 +87,25 @@ changed it, when the menu or the browser opens and every 5 seconds (not
 during the Demo or a replay). The Game Gear window (1:1 or "GG 2x") is
 shown on HDMI, VGA, TV, TV-SOFT and TFT.
 
+## Game Gear backplane (RP2350)
+On RP2350 builds with HDMI, VGA or TV-SOFT a picture of a handheld is drawn
+around the 1:1 Game Gear window ("GG backplane: ON", "GG 2x: NO"; RP2040 has
+no RAM for its cells). The files are the backplanes of pico-gameboy (`.gbbp`,
+their 2x part; the window is 160x144 cells at 48 from the top, centred):
+`tools/make_gbbp.py` makes one from any picture, see the pico-gameboy tools
+README. The built-in one (`sd-card/SMS/gg-black.gbbp`, packed into the
+firmware at build time with Python 3) is drawn by
+`tools/make_gg_backplane.py`. A `.gbbp` selected in the browser is copied to
+`/.config/sms/backplane.gbbp` and becomes "GG skin: CUSTOM"; delete that file
+to have the built-in one only. SELECT + UP / DOWN does not move the window
+while the backplane is on.
+
 ## Files
 Everything of the emulator is in `/.config/sms/` on the SD card: save
 states (`<cartridge>.save`, `<cartridge>_<slot>.save`), the battery RAM of
 the cartridges (`<cartridge>.sav`), the settings
-(`<platform>/<video>/emulator.cfg`, with `clocks.cfg`), the game palettes and
+(`<platform>/<video>/emulator.cfg`, with `clocks.cfg`), the installed
+backplane (`backplane.gbbp`), the game palettes and
 the recordings (`replay/<cartridge>.smr`). States and settings of older
 versions (`\SMS\*.save`, `\SMS\emulator.cfg`) are still read.
 

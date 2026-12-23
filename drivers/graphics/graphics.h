@@ -62,6 +62,31 @@ void graphics_set_offset(int x, int y);
 
 void graphics_set_palette(uint8_t i, uint32_t color);
 
+/* HDMI / VGA / TV-SOFT on RP2350: the picture around the Game Gear window
+ * (GG_160x144; the 4:3 "GG 2x" has no room for it), the 2x part of a
+ * pico-gameboy GBBP file.  backplane_cells: BACKPLANE_W x 240 cells of 2x2
+ * pixels of the 640x480 screen (a TV field line is a cell row), video palette
+ * slots 192..199 and 216..239.  The window: cells (BACKPLANE_W - 160) / 2,
+ * 48, 160 x 144.  TV-SOFT: 384 cells across (a PAL field line is wider than
+ * 4:3 of its 240 lines). */
+#if SOFTTV
+#define BACKPLANE_W 384
+#else
+#define BACKPLANE_W 320
+#endif
+#define BACKPLANE_H 240
+#define BACKPLANE_WINDOW_Y 48
+extern uint8_t* volatile backplane_cells;
+enum backplane_skin_t {
+    BACKPLANE_GG_BLACK,
+    BACKPLANE_CUSTOM,
+};
+void graphics_set_backplane(bool on, enum backplane_skin_t skin);
+/* a loaded one: fill backplane_buffer() with colour numbers 0..31, then show it */
+#define BACKPLANE_LOADED_COLORS 32
+uint8_t* backplane_buffer(void);
+void backplane_show_loaded(const uint8_t rgb[BACKPLANE_LOADED_COLORS * 3]);
+
 void graphics_set_textbuffer(uint8_t* buffer);
 
 void graphics_set_bgcolor(uint32_t color888);

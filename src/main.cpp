@@ -186,9 +186,13 @@ typedef struct __attribute__((packed)) {
     uint16_t custom_hue;   // CUSTOM: 0..359 degrees
     uint8_t custom_sat;    // CUSTOM: 50..150 %
     uint8_t save_slot;
+    uint8_t backplane;      // RP2350, HDMI / VGA / TV-SOFT: the picture around the Game Gear window
+    uint8_t backplane_skin; // BACKPLANE_GG_BLACK or BACKPLANE_CUSTOM (the installed file)
 } SETTINGS;
 
-static SETTINGS settings = { 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 100, 0 };
+static SETTINGS settings = { 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 100, 0, 1, BACKPLANE_CUSTOM };
+// the settings files written before the backplane: kept, the backplane at its defaults
+#define SETTINGS_SIZE_V1 offsetof(SETTINGS, backplane)
 
 /* RAM is short on RP2040: one file object, one file info and one path for
    the loader, the settings, the states, Demo and the menu, used one after
@@ -225,7 +229,21 @@ static void __no_inline_not_in_flash_func(sms_safe_reset)() {
         tight_loop_contents();
 }
 
+#if (VGA || HDMI || SOFTTV) && PICO_RP2350
+/* HDMI / VGA / TV-SOFT on RP2350: the picture around the Game Gear window
+ * (1:1 only; the cells take 75..90 KB of RAM - no room on RP2040), as the
+ * backplanes of pico-gameboy, and the same GBBP files (their 2x part). */
+#define BACKPLANE 1
+static bool backplane_custom_available;
+static void apply_backplane();
+static bool gbbp_custom_exists();
+static void gbbp_try_install(const char* path);
+#endif
+
 static void graphics_game_mode() {
+#if BACKPLANE
+    apply_backplane(); // before the mode: no frame of the window without its picture
+#endif
     graphics_set_mode(is_gg ? (settings.gg2x ? GG_160x144x4x3 : GG_160x144) : GRAPHICSMODE_DEFAULT);
     graphics_set_offset(0, settings.by + (is_gg && settings.gg2x ? -16 : 24));
 }
@@ -912,6 +930,13 @@ static bool sms_browser_load(void *, const char *path) {
     return true;
 }
 
+#if BACKPLANE
+static bool sms_browser_backplane(void *, const char *path) {
+    if (path) gbbp_try_install(path);
+    return false; // the browser stays open
+}
+#endif
+
 static bool sms_browser_rom_selected(void *, const ch_browser_selection_t *sel) {
     return sel->path && !sel->is_directory && is_rom_filename(sel->filename);
 }
@@ -1018,6 +1043,9 @@ static const char *const *sms_browser_help(void *, size_t *count) {
         "F3/F4        View/edit selected file",
         "F8/Delete    Delete",
         "UF2          Start SMS from updated Resident",
+#if BACKPLANE
+        "GBBP         Install Game Gear backplane",
+#endif
         "",
         "Esc/F1/F10/Enter closes Help"
     };
@@ -1033,6 +1061,9 @@ static void __noinline filebrowser(const bool in_game) {
     static const ch_browser_association_t files[] = {
         {"sms", sms_browser_load, "Run "},
         {"gg", sms_browser_load, "Run "},
+#if BACKPLANE
+        {"gbbp", sms_browser_backplane, "Install "},
+#endif
     };
     // The A/B swap of the emulator is kept: Demo is on the B button.
     const ch_browser_hotkey_t keys[] = {
@@ -1167,7 +1198,145 @@ static void settings_sanitize() {
     if (settings.custom_hue > 359) settings.custom_hue = 0;
     if (settings.custom_sat < 50 || settings.custom_sat > 150) settings.custom_sat = 100;
     if (settings.save_slot > 8) settings.save_slot = 0;
+    settings.backplane = settings.backplane ? 1 : 0;
+    if (settings.backplane_skin > BACKPLANE_CUSTOM) settings.backplane_skin = BACKPLANE_GG_BLACK;
+#if BACKPLANE
+    if (!backplane_custom_available && settings.backplane_skin == BACKPLANE_CUSTOM)
+        settings.backplane_skin = BACKPLANE_GG_BLACK;
+#endif
 }
+
+#if BACKPLANE
+/* A backplane file (.gbbp, made by tools/make_gbbp.py, as for pico-gameboy):
+ *   "GBBP", version (1 byte, GBBP_VERSION) - other versions are refused;
+ *   for HDMI / VGA (320 cells across), then for TV-SOFT (384 cells):
+ *     32 colours (R, G, B bytes), the 2x cells, the 3x cells (W x 240 colour
+ *     numbers 0..31 each, a row after row; the game window cells are unused).
+ * The Game Gear window is the 2x one; the 3x cells are not used here.
+ * Installed from the file manager: copied to /.config/sms/backplane.gbbp and
+ * selected as CUSTOM. */
+#define GBBP_VERSION 1
+#define GBBP_FILE CONFIG_DIR "/backplane.gbbp"
+#define GBBP_TEMP CONFIG_DIR "/backplane.tmp"
+#define GBBP_BACKUP CONFIG_DIR "/backplane.bak"
+static constexpr uint32_t gbbp_part(const uint32_t w) { return BACKPLANE_LOADED_COLORS * 3 + 2 * w * 240; }
+static constexpr uint32_t GBBP_HEADER = 5;
+static constexpr uint32_t GBBP_SIZE = GBBP_HEADER + gbbp_part(320) + gbbp_part(384);
+
+static bool gbbp_header_ok(FIL* f) {
+    uint8_t h[GBBP_HEADER];
+    UINT br = 0;
+    return f_size(f) == GBBP_SIZE && f_lseek(f, 0) == FR_OK && f_read(f, h, sizeof h, &br) == FR_OK &&
+           br == sizeof h && !memcmp(h, "GBBP", 4) && h[4] == GBBP_VERSION;
+}
+
+static bool gbbp_custom_exists() {
+    FRESULT result = f_open(&file, GBBP_FILE, FA_READ);
+    if (result == FR_NO_FILE && f_rename(GBBP_BACKUP, GBBP_FILE) == FR_OK)
+        result = f_open(&file, GBBP_FILE, FA_READ);
+    if (result != FR_OK) return false;
+    const bool valid = gbbp_header_ok(&file);
+    return f_close(&file) == FR_OK && valid;
+}
+
+/* the installed backplane: the part of this build, its 2x cells */
+static bool gbbp_load() {
+    if (f_open(&file, GBBP_FILE, FA_READ) != FR_OK) return false;
+    bool ok = gbbp_header_ok(&file);
+    static uint8_t rgb[BACKPLANE_LOADED_COLORS * 3];
+    const uint32_t part = GBBP_HEADER + (BACKPLANE_W == 384 ? gbbp_part(320) : 0);
+    const UINT cells_size = BACKPLANE_W * BACKPLANE_H;
+    UINT br = 0;
+    ok = ok && f_lseek(&file, part) == FR_OK && f_read(&file, rgb, sizeof rgb, &br) == FR_OK && br == sizeof rgb;
+    uint8_t* const buffer = ok ? backplane_buffer() : nullptr;
+    ok = buffer && f_read(&file, buffer, cells_size, &br) == FR_OK && br == cells_size;
+    f_close(&file);
+    if (ok) backplane_show_loaded(rgb);
+    return ok; // otherwise the built-in one is unpacked again
+}
+
+/* the backplane of the current mode: the Game Gear at 1:1 only; the
+ * installed file is read once, until the skin changes */
+static void apply_backplane() {
+    static int8_t shown = -1; // the skin the cells hold (with its palette)
+    const bool on = settings.backplane && is_gg && !settings.gg2x;
+    if (!on) {
+        graphics_set_backplane(false, BACKPLANE_GG_BLACK);
+        if (shown == BACKPLANE_CUSTOM) shown = -1; // the cells stay, the palette slots too
+        return;
+    }
+    if (settings.backplane_skin == BACKPLANE_CUSTOM) {
+        if (shown == BACKPLANE_CUSTOM && backplane_cells) return;
+        if (gbbp_load()) {
+            shown = BACKPLANE_CUSTOM;
+            return;
+        }
+    }
+    graphics_set_backplane(true, BACKPLANE_GG_BLACK);
+    shown = BACKPLANE_GG_BLACK;
+}
+
+static bool gbbp_commit_install() {
+    // Preserve the previous custom skin until the staged file takes its place.
+    const FRESULT removed = f_unlink(GBBP_BACKUP);
+    if (removed != FR_OK && removed != FR_NO_FILE) return false;
+    const FRESULT backup = f_rename(GBBP_FILE, GBBP_BACKUP);
+    if (backup != FR_OK && backup != FR_NO_FILE) return false;
+    if (f_rename(GBBP_TEMP, GBBP_FILE) != FR_OK) {
+        if (backup == FR_OK) f_rename(GBBP_BACKUP, GBBP_FILE);
+        return false;
+    }
+    if (backup == FR_OK) f_unlink(GBBP_BACKUP);
+    return true;
+}
+
+static void gbbp_try_install(const char* path) {
+    const int window_w = (int)TEXTMODE_COLS < 43 ? (int)TEXTMODE_COLS : 43;
+    const int window_y = (TEXTMODE_ROWS - 5) / 2;
+    const int window_x = ((int)TEXTMODE_COLS - window_w) / 2;
+    draw_window("Backplane", window_x, window_y, window_w, 5);
+
+    static FIL dst; // the source is the shared file object
+    const char* message = "This backplane version is unsupported";
+    bool staged = false;
+    bool copied = false;
+    if (f_open(&file, path, FA_READ) == FR_OK) {
+        if (gbbp_header_ok(&file)) {
+            message = "ERROR: can't write the backplane";
+            config_mkdirs();
+            if (f_lseek(&file, 0) == FR_OK && f_open(&dst, GBBP_TEMP, FA_CREATE_ALWAYS | FA_WRITE) == FR_OK) {
+                staged = true;
+                static uint8_t chunk[512]; // one sector: f_read/f_write go through the FIL buffer anyway
+                bool ok = true;
+                for (UINT br = 1; ok && br;) {
+                    UINT bw = 0;
+                    ok = f_read(&file, chunk, sizeof chunk, &br) == FR_OK &&
+                         f_write(&dst, chunk, br, &bw) == FR_OK && bw == br;
+                }
+                copied = f_close(&dst) == FR_OK && ok;
+            }
+        }
+        copied = f_close(&file) == FR_OK && copied;
+    }
+    const bool installed = copied && gbbp_commit_install();
+    if (installed) {
+        message = "Custom backplane installed";
+        backplane_custom_available = true;
+        settings.backplane_skin = BACKPLANE_CUSTOM;
+        save_config();
+    } else if (staged) {
+        f_unlink(GBBP_TEMP);
+        backplane_custom_available = gbbp_custom_exists();
+        if (!backplane_custom_available && settings.backplane_skin == BACKPLANE_CUSTOM)
+            settings.backplane_skin = BACKPLANE_GG_BLACK;
+    }
+    // read again by the next Game Gear picture (the file may have changed)
+    graphics_set_backplane(false, BACKPLANE_GG_BLACK);
+    backplane_buffer();
+    draw_text(message, window_x + 1, window_y + 2, installed ? 10 : 13, 1);
+    sleep_ms(2000);
+}
+#endif
 
 void load_config() {
     UINT bytes_read = 0;
@@ -1176,7 +1345,7 @@ void load_config() {
         SETTINGS loaded = settings;
         f_read(&file, &loaded, sizeof(loaded), &bytes_read);
         f_close(&file);
-        if (bytes_read == sizeof(loaded) && loaded.version == 1) settings = loaded;
+        if (bytes_read >= SETTINGS_SIZE_V1 && loaded.version == 1) settings = loaded;
     } else if (FR_OK == f_open(&file, HOME_DIR "\\emulator.cfg", FA_READ)) {
         // up to v2.1.6: swap_ab, gg2x, by, flash_line, flash_frame
         bool swap_ab = false, gg2x = false, flash_line = true, flash_frame = true;
@@ -1193,6 +1362,9 @@ void load_config() {
         settings.flash_line = flash_line;
         settings.flash_frame = flash_frame;
     }
+#if BACKPLANE
+    backplane_custom_available = gbbp_custom_exists();
+#endif
     settings_sanitize();
     palette_cfg_capture();
     palette_from_game = false;
@@ -1678,6 +1850,10 @@ static const MenuItem menu_items[] = {
     { "", NONE, nullptr, nullptr, 0, {} },
     { "Swap AB <> BA: %s", ARRAY, &settings.swap_ab, nullptr, 1, { "NO ", "YES" } },
     { "GG 2x: %s", ARRAY, &settings.gg2x, nullptr, 1, { "NO ", "YES" } },
+#if BACKPLANE
+    { "GG backplane: %s", ARRAY, &settings.backplane, nullptr, 1, { "OFF", "ON " } },
+    { "GG skin: %s", ARRAY, &settings.backplane_skin, nullptr, BACKPLANE_CUSTOM, { "Black ", "CUSTOM" } },
+#endif
 #if VGA
     { "Flash line: %s", ARRAY, &settings.flash_line, nullptr, 1, { "NO ", "YES" } },
     { "Flash frame: %s", ARRAY, &settings.flash_frame, nullptr, 1, { "NO ", "YES" } },
@@ -1701,6 +1877,11 @@ static bool menu_item_available(const MenuItem &item, const bool running) {
     if (item.type == RETURN) return running;
     if (item.callback == &save || item.callback == &load || item.type == GAME_INI)
         return running && rom_size;
+#if BACKPLANE
+    // the picture is around the 1:1 window only; CUSTOM needs an installed file
+    if (item.value == &settings.backplane) return !settings.gg2x;
+    if (item.value == &settings.backplane_skin) return settings.backplane && !settings.gg2x;
+#endif
     if (item.type == START_RECORD || item.type == PLAY_RECORD)
         return menu_from_browser ? is_rom_filename(fb_location.filename)
                                  : running && rom_size && !rom_image_damaged;
@@ -1787,6 +1968,10 @@ void __noinline menu(bool running = true) {
                             auto *value = (uint8_t *) item->value;
                             if ((pressed & MENU_BTN_RIGHT) && *value < item->max_value) (*value)++;
                             if ((pressed & MENU_BTN_LEFT) && *value > 0) (*value)--;
+#if BACKPLANE
+                            if (value == &settings.backplane_skin && !backplane_custom_available)
+                                *value = BACKPLANE_GG_BLACK;
+#endif
                         }
                         break;
                     case RETURN:

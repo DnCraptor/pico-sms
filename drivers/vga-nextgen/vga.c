@@ -186,6 +186,25 @@ void __time_critical_func() dma_handler_VGA() {
         }
     }
 
+    if (graphics_mode == GG_160x144 && backplane_cells && line_number < BACKPLANE_H) {
+        /* the backplane (RP2350): the Game Gear window at cells 80..239 x
+         * 48..191, rows 24..167 of the SMS bitmap */
+        const uint8_t* bp = backplane_cells + line_number * BACKPLANE_W;
+        const uint32_t p_i = ((line_number & is_flash_line) + (frame_number & is_flash_frame)) & 1;
+        const uint16_t* bp_palette = palette[p_i];
+        uint16_t* out = (uint16_t *)(*output_buffer) + shift_picture / 2;
+        const int r = line_number - BACKPLANE_WINDOW_Y;
+        if (r < 0 || r >= 144) {
+            for (int i = 0; i < 320; i++) out[i] = bp_palette[bp[i]];
+        } else {
+            for (int i = 0; i < 80; i++) *out++ = bp_palette[bp[i]];
+            const uint8_t* src = input_buffer + (24 + r) * graphics_buffer_width + 48;
+            for (int i = 0; i < 160; i++) *out++ = bp_palette[src[i] & 0x1F];
+            for (int i = 240; i < 320; i++) *out++ = bp_palette[bp[i]];
+        }
+        dma_channel_set_read_addr(dma_chan_ctrl, output_buffer, false);
+        return;
+    }
     if (y < 0) {
         dma_channel_set_read_addr(dma_chan_ctrl, &lines_pattern[0], false); // TODO: ensue it is required
         return;
