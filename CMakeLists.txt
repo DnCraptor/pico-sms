@@ -23,7 +23,7 @@ include(pico_sdk_import.cmake)
 project(sms C CXX ASM)
 # one place for the version: menu footer (PICO_PROGRAM_VERSION_STRING),
 # binary info and the output file name
-set(PICO_SMS_VERSION "2.1.8")
+set(PICO_SMS_VERSION "2.2.1")
 
 option(I2S "Enable I2S sound" OFF)
 option(I2S_CS4334 "Enable I2S CS4334 sound" OFF)
