@@ -230,10 +230,11 @@ typedef struct __attribute__((packed)) {
     uint8_t save_slot;
     uint8_t backplane;      // RP2350, HDMI / VGA / TV-SOFT: the picture around the Game Gear window
     uint8_t backplane_skin; // BACKPLANE_GG_BLACK or BACKPLANE_CUSTOM (the installed file)
+    uint8_t overscan;       // Master System: 1 - the edge columns are hidden
 } SETTINGS;
 
-static SETTINGS settings = { 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 100, 0, 1, BACKPLANE_CUSTOM };
-// the settings files written before the backplane: kept, the backplane at its defaults
+static SETTINGS settings = { 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 100, 0, 1, BACKPLANE_CUSTOM, 0 };
+// the settings files written before the backplane: kept, the later fields at their defaults
 #define SETTINGS_SIZE_V1 offsetof(SETTINGS, backplane)
 
 /* RAM is short on RP2040: one file object, one file info and one path for
@@ -759,8 +760,20 @@ static void osd_update() {
     if (strcmp(text, osd_len ? osd_text : "") != 0) osd_set(text);
 }
 
+/* Overscan (Master System): the 8 pixels at the left and at the right, a tile
+   column each, where games leave wrong tiles while they scroll, take the
+   colour of the border.  Not the top and the bottom: 28 rows of tiles are
+   scrolled and 24 are shown, nothing appears there late, and status lines and
+   texts reach these edges. */
+#define OVERSCAN_X 8
+
 /* render.c: after each line of the picture (SMS 256x192, GG 160x144 in it) */
 extern "C" void __not_in_flash_func(sms_osd_line)(int line, uint8_t *dst) {
+    if (settings.overscan && !is_gg) {
+        volatile uint8_t *const p = dst; // volatile: no memset call
+        const uint8_t border = BACKDROP_COLOR;
+        for (int x = 0; x < OVERSCAN_X; ++x) p[x] = p[255 - x] = border;
+    }
     const unsigned len = osd_len;
     const int y0 = is_gg ? 152 : 176;
     if (!len || line < y0 || line >= y0 + 8) return;
@@ -1270,6 +1283,7 @@ static void settings_sanitize() {
     if (settings.save_slot > 8) settings.save_slot = 0;
     settings.backplane = settings.backplane ? 1 : 0;
     if (settings.backplane_skin > BACKPLANE_CUSTOM) settings.backplane_skin = BACKPLANE_GG_BLACK;
+    if (settings.overscan > 1) settings.overscan = 0;
 #if BACKPLANE
     if (!backplane_custom_available && settings.backplane_skin == BACKPLANE_CUSTOM)
         settings.backplane_skin = BACKPLANE_GG_BLACK;
@@ -1928,6 +1942,7 @@ static const MenuItem menu_items[] = {
     { "Flash line: %s", ARRAY, &settings.flash_line, nullptr, 1, { "NO ", "YES" } },
     { "Flash frame: %s", ARRAY, &settings.flash_frame, nullptr, 1, { "NO ", "YES" } },
 #endif
+    { "Overscan: %s", ARRAY, &settings.overscan, nullptr, 1, { "OFF", "ON " } },
     { "Palette: %s", ARRAY, &settings.palette, nullptr, 1, { "Original", "CUSTOM  " } },
     { "", GAME_INI, nullptr, &game_ini_action, 0, {} },
     { "Clocks", CLOCKS, nullptr, nullptr, 0, {} },
@@ -2142,6 +2157,10 @@ void __noinline menu(bool running = true) {
                     break;
                 case HARD_RESET:
                     snprintf(result, TEXTMODE_COLS, "%s", return_to_launcher ? "Return to launcher" : item->text);
+                    break;
+                case CLOCKS: // as in pico-nes; padded: drawn over the previous line
+                    snprintf(result, TEXTMODE_COLS, "Clocks: %u MHz, flash %lu MHz  ", (unsigned)clocks_now.cpu,
+                             (unsigned long)((clocks_flash_hz() + MHZ / 2) / MHZ));
                     break;
                 default:
                     snprintf(result, TEXTMODE_COLS, "%s", item->text);
@@ -2504,6 +2523,9 @@ int main() {
 
             frame_input();
             sms_frame(0);
+            /* The Master System's border has the backdrop colour (VDP register
+               7), as the left column a game blanks (register 0, bit 5) */
+            graphics_border = is_gg ? 0 : BACKDROP_COLOR;
             if (++sram_frames >= 300) { // the battery RAM every 5 s, when it changed
                 sram_frames = 0;
                 sram_flush();

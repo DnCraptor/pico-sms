@@ -1189,11 +1189,12 @@ __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) {
 #endif
                             const int w = gg ? 160 : (int)graphics_buffer.width;
                             graphics_buffer.shift_x = (320 - w) >> 1;
-                            const uint8_t c0 = 0; // 200
+                            const uint8_t c0 = graphics_border;
                             const int count = video_mode.img_W - d_end;
                             const uint32_t* conv = conv_color[li];
                             if (y < graphics_buffer.shift_y || y >= (int)graphics_buffer.height + graphics_buffer.shift_y) {
-                                tv_px_exact(output_buffer8, conv[c0], 0, count);
+                                // to the right end of the picture lines (they start at buffer_shift)
+                                tv_px_exact(output_buffer8, conv[c0], 0, buffer_shift + count);
                             } else {
                                 //для 8-битного буфера
                                 const uint8_t* input_buffer8 = (gg ? 48 : 0) + input_buffer +
@@ -1207,7 +1208,7 @@ __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) {
                         break;
                         case GG_160x144x4x3: {
                             graphics_buffer.shift_x = 0;
-                            const uint8_t c0 = 0; // 200
+                            const uint8_t c0 = graphics_border;
                             const int count = video_mode.img_W - d_end;
                             const uint32_t* conv = conv_color[li];
                             y = (y * 171) >> 8; // y * 2 / 3 for y < 240

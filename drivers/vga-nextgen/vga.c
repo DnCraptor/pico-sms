@@ -205,26 +205,17 @@ void __time_critical_func() dma_handler_VGA() {
         dma_channel_set_read_addr(dma_chan_ctrl, output_buffer, false);
         return;
     }
-    if (y < 0) {
-        dma_channel_set_read_addr(dma_chan_ctrl, &lines_pattern[0], false); // TODO: ensue it is required
-        return;
-    }
-    if (y >= graphics_buffer_height) {
-        // заполнение линии цветом фона
-        if (y == graphics_buffer_height | y == graphics_buffer_height + 1 |
-            y == graphics_buffer_height + 2) {
-            uint32_t* output_buffer_32bit = *output_buffer;
-            uint32_t p_i = ((line_number & is_flash_line) + (frame_number & is_flash_frame)) & 1;
-            uint32_t color32 = bg_color[p_i];
-
-            output_buffer_32bit += shift_picture / 4;
-            for (int i = visible_line_size / 2; i--;) {
-                *output_buffer_32bit++ = color32;
-            }
+    if (y < 0 || y >= (int)graphics_buffer_height) {
+        // above and below the picture: the border, dithered as at its sides
+        uint32_t* output_buffer_32bit = *output_buffer + shift_picture / 4;
+        const uint32_t p_i = ((y & is_flash_line) + (frame_number & is_flash_frame)) & 1;
+        const uint32_t color32 = palette[p_i][graphics_border] * 0x10001u;
+        for (int i = visible_line_size / 2; i--;) {
+            *output_buffer_32bit++ = color32;
         }
         dma_channel_set_read_addr(dma_chan_ctrl, output_buffer, false);
         return;
-    };
+    }
 
     //зона прорисовки изображения
     //начальные точки буферов
@@ -334,7 +325,7 @@ void __time_critical_func() dma_handler_VGA() {
         }
         // Это только для sega
         case GRAPHICSMODE_DEFAULT: {
-            uint16_t c0 = current_palette[0];
+            const uint16_t c0 = current_palette[graphics_border];
             for (int i = (320 - width) >> 1; i--;) {
                 *output_buffer_16bit++ = c0;
             }
@@ -348,7 +339,7 @@ void __time_critical_func() dma_handler_VGA() {
             break;
         }
         case GG_160x144: {
-            uint16_t c0 = current_palette[0];
+            const uint16_t c0 = current_palette[graphics_border];
             for (int i = (320 - 160) >> 1; i--;) {
                 *output_buffer_16bit++ = c0;
             }

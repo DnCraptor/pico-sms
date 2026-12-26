@@ -82,8 +82,12 @@ joysticks on the NES connector are read by Common.
 Return to game, Save state, Load state, Reset to ROM select, Start recording
 game, Play recording game, Demo time / name OSD / timer OSD, Start Demo, the
 settings (Swap AB, GG 2x, GG backplane and GG skin on RP2350, VGA flash
-line/frame, Palette, Link palette to game, Clocks), Unlink all sticky game palettes, Hard Reset (Return to
-launcher when the launcher started this firmware) last. Items that need a
+line/frame, Overscan, Palette, Link palette to game, Clocks with the current
+CPU and flash speed), Unlink all sticky game palettes, Hard Reset (Return to
+launcher when the launcher started this firmware) last.
+"Overscan: ON" hides the 8 pixels at the left and at the right of the Master
+System picture, where some games leave wrong tiles while they scroll. OFF by
+default. The Game Gear window is not changed. Items that need a
 running cartridge are grey without it. From the browser, Start / Play
 recording use the cartridge under the cursor.
 

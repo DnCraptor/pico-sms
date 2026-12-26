@@ -488,9 +488,9 @@ static void __scratch_x("tv_main_loop") main_video_loopTV() {
                         const int row = y - graphics_buffer.shift_y;
                         const uint8_t* src = input_buffer + row * graphics_buffer.width + 48;
                         const bool inside = row >= 24 && row < 168;
-                        for (int x = graphics_buffer.shift_x + 48; x--;) *output_buffer++ = 200;
+                        for (int x = (SCREEN_WIDTH - 160) / 2; x--;) *output_buffer++ = 200;
                         for (int x = 0; x < 160; x++) *output_buffer++ = inside ? (src[x] & 0x1F) : 200;
-                        for (int x = graphics_buffer.shift_x + 48; x--;) *output_buffer++ = 200;
+                        for (int x = (SCREEN_WIDTH - 160) / 2; x--;) *output_buffer++ = 200;
                         break;
                     }
                     case GG_160x144x4x3: {
@@ -517,17 +517,19 @@ static void __scratch_x("tv_main_loop") main_video_loopTV() {
                         const int row = y - graphics_buffer.shift_y;
                         const bool inside = row >= 0 && row < (int)graphics_buffer.height;
                         const uint8_t* input_buffer8 = input_buffer + row * graphics_buffer.width;
-                        // TODO: background_color
-                        for (uint x = graphics_buffer.shift_x; x--;) {
-                            *output_buffer++ = 200;
+                        // centred in the 320 pixels of the text mode, the border around
+                        const uint pad = (SCREEN_WIDTH - graphics_buffer.width) / 2;
+                        const uint8_t border = graphics_border;
+                        for (uint x = pad; x--;) {
+                            *output_buffer++ = border;
                         }
 
                         for (uint x = 0; x < graphics_buffer.width; x++) {
-                            *output_buffer++ = inside ? (input_buffer8[x] & 0x1F) : 200;
+                            *output_buffer++ = inside ? (input_buffer8[x] & 0x1F) : border;
                         }
 
-                        for (uint x = graphics_buffer.shift_x; x--;) {
-                            *output_buffer++ = 200;
+                        for (uint x = pad; x--;) {
+                            *output_buffer++ = border;
                         }
                         break;
                     }

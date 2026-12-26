@@ -201,7 +201,7 @@ static void __scratch_y("hdmi_driver") dma_handler_HDMI() {
         uint8_t* input_buffer = &graphics_buffer[(line / 2) * graphics_buffer_width];
         uint8_t* output_buffer = activ_buf + 72; //для выравнивания синхры;
         int y = line / 2;
-        uint8_t c0 = 0;
+        const uint8_t c0 = graphics_border;
         switch (graphics_mode) {
             case GG_160x144x4x3: {
                 int y = line / 3;

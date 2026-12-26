@@ -1,5 +1,9 @@
 # Unreleased
 
+- Master System: the border around the picture has the backdrop colour of the VDP, as on the console (it had colour 0 of the palette: Castle of Illusion looked shifted to the right, with a black strip at the left of a coloured border)
+- Menu: Overscan ON / OFF hides the 8 pixels at the left and at the right of the Master System picture (wrong tiles there while scrolling)
+- Menu: the Clocks line shows the current CPU and flash speed
+- TV: the picture is centred (it was at the left, with remains of the text screen at its right)
 - The launcher is no longer written to the top flash when the emulator starts: it stays inside the firmware and is copied there only to flash another `.uf2` chosen in the browser (as pico-nes; pico-launcher ce9395a)
 - The top flash is checked first: Murmulator OS / MOS2 is kept, unknown data is overwritten only after a "Yes"
 - "Return to launcher" only when a launcher started the firmware (a `/.firmware` left on the card is ignored after flashing by BOOTSEL)

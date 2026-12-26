@@ -277,7 +277,7 @@ __inline void __not_in_flash("refresh_lcd") refresh_lcd() {
                padding never ended and moved y: a hang) */
             lcd_set_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
             start_pixels();
-            const uint16_t c0 = palette[0];
+            const uint16_t c0 = palette[graphics_border];
             for (int y = 0; y < SCREEN_HEIGHT; ++y) {
                 const int row = y - (SCREEN_HEIGHT - 192) / 2;
                 if (row < 0 || row >= 192) lcd_put_blank(c0);
@@ -292,7 +292,7 @@ __inline void __not_in_flash("refresh_lcd") refresh_lcd() {
                SMS bitmap) 1:1, centred */
             lcd_set_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
             start_pixels();
-            const uint16_t c0 = palette[0];
+            const uint16_t c0 = palette[graphics_border];
             for (int y = 0; y < SCREEN_HEIGHT; ++y) {
                 const int row = y - (SCREEN_HEIGHT - 144) / 2;
                 if (row < 0 || row >= 144) lcd_put_blank(c0);
@@ -306,7 +306,7 @@ __inline void __not_in_flash("refresh_lcd") refresh_lcd() {
             /* the Game Gear window x2 across, x1.5 down: 320x216, centred */
             lcd_set_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
             start_pixels();
-            const uint16_t c0 = palette[0];
+            const uint16_t c0 = palette[graphics_border];
             for (int y = 0; y < SCREEN_HEIGHT; ++y) {
                 const int line = y - (SCREEN_HEIGHT - 216) / 2;
                 if (line < 0 || line >= 216) {

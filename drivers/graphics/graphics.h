@@ -91,6 +91,9 @@ void graphics_set_textbuffer(uint8_t* buffer);
 
 void graphics_set_bgcolor(uint32_t color888);
 
+/* The palette index around the picture, read by the scanline code. */
+extern volatile uint8_t graphics_border;
+
 void graphics_set_flashmode(bool flash_line, bool flash_frame);
 
 void draw_text(const char string[TEXTMODE_COLS + 1], uint32_t x, uint32_t y, uint8_t color, uint8_t bgcolor);
