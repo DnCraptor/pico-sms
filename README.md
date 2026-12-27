@@ -111,7 +111,8 @@ by its CRC32 from the game list of Genesis Plus GX: the Codemasters mapper
 Sampras Tennis, Ernie Els Golf with its cartridge RAM and others) and the
 Game Gear images of Master System games, which the Game Gear runs in its SMS
 mode (SMS palette and 256x192 picture, START is PAUSE), and the games that
-need the 50 Hz of a PAL console. The battery RAM of a
+need the 50 Hz of a PAL console. The Codemasters games of the Master System
+switch the picture to 224 lines (256x224 instead of 256x192). The battery RAM of a
 cartridge is kept in `/.config/sms/<cartridge>.sav`: written once the game
 changed it, when the menu or the browser opens and every 5 seconds (not
 during the Demo or a replay). The Game Gear window (1:1 or "GG 2x") is

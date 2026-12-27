@@ -72,6 +72,21 @@ void vdp_reset(void)
 {
     memset(&vdp, 0, sizeof(t_vdp));
     vdp.limit = 1;
+    vdp.height = 192;
+}
+
+
+/* The mode of the VDP, from the next frame on: 224 lines with M4, M2 and M1
+   set and M3 clear (the VDP of the Master System 2 and of the Game Gear; the
+   Codemasters games), otherwise 192 */
+void vdp_frame_start(void)
+{
+    const int height = (((vdp.reg[0] & 0x06) == 0x06) && ((vdp.reg[1] & 0x18) == 0x10)) ? 224 : 192;
+    if(height != vdp.height)
+    {
+        vdp.height = height;
+        render_viewport();
+    }
 }
 
 
@@ -220,9 +235,9 @@ int vdp_data_r(void)
 /* Process frame events */
 void vdp_run(void)
 {
-    if(vdp.line <= 0xC0)
+    if(vdp.line <= vdp.height)
     {
-        if(vdp.line == 0xC0)
+        if(vdp.line == vdp.height)
         {
             vdp.status |= 0x80;
         }
@@ -252,7 +267,7 @@ void vdp_run(void)
     {
         vdp.left = vdp.reg[10];
 
-        if((vdp.line < 0xE0) && (vdp.status & 0x80) && (vdp.reg[1] & 0x20))
+        if((vdp.line < vdp.height + 0x20) && (vdp.status & 0x80) && (vdp.reg[1] & 0x20))
         {
             sms.irq = 1;
             z80_set_irq_line(0, ASSERT_LINE);
@@ -263,6 +278,13 @@ void vdp_run(void)
 
 uint8 vdp_vcounter_r(void)
 {
+    if(vdp.height == 224)
+    {
+        /* PAL: 00-FF, 00-02, then CA-FF; NTSC: 00-EA, then E5-FF */
+        if(cart.pal) return (vdp.line <= 0x102) ? vdp.line : vdp.line - (0x103 - 0xCA);
+        return (vdp.line <= 0xEA) ? vdp.line : vdp.line - (0xEB - 0xE5);
+    }
+
     /* PAL: 00-F2, then BA-FF (313 lines) */
     if(cart.pal) return (vdp.line <= 0xF2) ? vdp.line : vdp.line - (0xF3 - 0xBA);
     return (vcnt[(vdp.line & 0x1FF)]);

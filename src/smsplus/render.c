@@ -250,24 +250,31 @@ void render_reset(void)
     /* Invalidate pattern cache */
     cache_reset();
 
-    /* Set up viewport size */
+    render_viewport();
+
+    /* Pick render routine */
+    render_bg = IS_GG ? render_bg_gg : render_bg_sms;
+}
+
+
+/* Set up viewport size */
+void render_viewport(void)
+{
     if(IS_GG)
     {
-        vp_vstart = 24;
-        vp_vend   = 168;
+        /* the middle of the picture */
+        vp_vstart = (vdp.height == 224) ? 40 : 24;
+        vp_vend   = vp_vstart + 144;
         vp_hstart = 6;
         vp_hend   = 26;
     }
     else
     {
         vp_vstart = 0;
-        vp_vend   = 192;
+        vp_vend   = (vdp.height == 224) ? 224 : 192;
         vp_hstart = 0;
         vp_hend   = 32;
     }
-
-    /* Pick render routine */
-    render_bg = IS_GG ? render_bg_gg : render_bg_sms;
 }
 
 
@@ -278,7 +285,7 @@ void render_line(int line)
     if((line < vp_vstart) || (line >= vp_vend)) return;
 
     /* Blank line */
-    if( (!(vdp.reg[1] & 0x40)) || (((vdp.reg[2] & 1) == 0) && (IS_SMS)))
+    if(!(vdp.reg[1] & 0x40))
     {
         memset(linebuf + (vp_hstart << 3), BACKDROP_COLOR, BMP_WIDTH);
     }
@@ -301,7 +308,8 @@ void render_line(int line)
 
     /* The finished line goes to the picture (volatile: no memcpy call) */
     {
-        volatile uint32 *dst = (volatile uint32 *)&bitmap.data[(line * bitmap.pitch) + (vp_hstart << 3)];
+        const int row = IS_GG ? line - vp_vstart + 24 : line; /* the Game Gear window: always the rows 24..167 */
+        volatile uint32 *dst = (volatile uint32 *)&bitmap.data[(row * bitmap.pitch) + (vp_hstart << 3)];
         const uint32 *src = &line_store[(LINE_MARGIN + (vp_hstart << 3)) / 4];
         const uint32 *const end = &line_store[(LINE_MARGIN + (vp_hend << 3)) / 4];
         while(src < end) *dst++ = *src++;
@@ -309,16 +317,28 @@ void render_line(int line)
 }
 
 
+/* The name table: 28 rows of tiles; 32 rows at x700h when the picture has 224 lines */
+static inline int bg_table(void)
+{
+    return (vdp.height == 224) ? (((vdp.reg[2] & 0x0C) << 10) | 0x0700) : vdp.ntab;
+}
+
+static inline int bg_line(int line)
+{
+    return (vdp.height == 224) ? ((line + vdp.reg[9]) & 0xFF) : ((line + vdp.reg[9]) % 224);
+}
+
+
 /* Draw the Master System background */
 void render_bg_sms(int line)
 {
     int locked = 0;
-    int v_line = (line + vdp.reg[9]) % 224;
+    int v_line = bg_line(line);
     int v_row  = (v_line & 7) << 3;
     int hscroll = ((vdp.reg[0] & 0x40) && (line < 0x10)) ? 0 : (0x100 - vdp.reg[8]);
     int column = vp_hstart;
     uint16 attr;
-    uint16 *nt = (uint16 *)&vdp.vram[vdp.ntab + ((v_line >> 3) << 6)];
+    uint16 *nt = (uint16 *)&vdp.vram[bg_table() + ((v_line >> 3) << 6)];
     int nt_scroll = (hscroll >> 3);
     int shift = (hscroll & 7);
     uint32 atex_mask;
@@ -356,7 +376,7 @@ void render_bg_sms(int line)
         {
             locked = 1;
             v_row = (line & 7) << 3;
-            nt = (uint16 *)&vdp.vram[((vdp.reg[2] << 10) & 0x3800) + ((line >> 3) << 6)];
+            nt = (uint16 *)&vdp.vram[bg_table() + ((line >> 3) << 6)];
         }
 
         /* Get name table attribute word */
@@ -406,12 +426,12 @@ void render_bg_sms(int line)
 /* Draw the Game Gear background */
 void render_bg_gg(int line)
 {
-    int v_line = (line + vdp.reg[9]) % 224;
+    int v_line = bg_line(line);
     int v_row  = (v_line & 7) << 3;
     int hscroll = (0x100 - vdp.reg[8]);
     int column;
     uint16 attr;
-    uint16 *nt = (uint16 *)&vdp.vram[vdp.ntab + ((v_line >> 3) << 6)];
+    uint16 *nt = (uint16 *)&vdp.vram[bg_table() + ((v_line >> 3) << 6)];
     int nt_scroll = (hscroll >> 3);
     uint32 atex_mask;
     uint32 *cache_ptr;
@@ -472,8 +492,8 @@ void render_obj(int line)
         /* Sprite Y position */
         int yp = st[i];
 
-        /* End of sprite list marker? */
-        if(yp == 208) return;
+        /* End of sprite list marker? (a plain position with 224 lines) */
+        if((yp == 208) && (vdp.height != 224)) return;
 
         /* Actual Y position is +1 */
         yp += 1;

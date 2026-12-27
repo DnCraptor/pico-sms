@@ -24,6 +24,7 @@ void vramMarkTileDirty(int tile);
 
 /* main.cpp */
 void sms_palette_set(int index, uint32_t rgb);
+void render_viewport(void);
 void sms_line_done(int line, uint8_t *dst);
 
 #endif /* _RENDER_H_ */

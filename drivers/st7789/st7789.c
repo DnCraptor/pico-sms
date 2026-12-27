@@ -293,15 +293,16 @@ __inline void __not_in_flash("refresh_lcd") refresh_lcd() {
             stop_pixels();
             break;
         case GRAPHICSMODE_DEFAULT: {
-            /* the SMS 256x192 bitmap, centred (the per-line loops of the
+            /* the SMS bitmap, 256x192 or 256x224 (the per-line loops of the
                padding never ended and moved y: a hang) */
             lcd_set_window(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
             start_pixels();
             const uint16_t c0 = palette[graphics_border];
+            const int rows = (int)graphics_buffer_height;
             for (int y = 0; y < SCREEN_HEIGHT; ++y) {
                 if (lcd_put_osd(y, c0)) continue;
-                const int row = y - (SCREEN_HEIGHT - 192) / 2;
-                if (row < 0 || row >= 192) lcd_put_blank(c0);
+                const int row = y - PICTURE_TOP(rows);
+                if (row < 0 || row >= rows) lcd_put_blank(c0);
                 else lcd_put_row(graphics_buffer + row * graphics_buffer_width,
                                  (SCREEN_WIDTH - 256) / 2, 256, false, c0);
             }

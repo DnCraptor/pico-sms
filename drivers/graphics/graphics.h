@@ -59,6 +59,9 @@ void graphics_set_mode(enum graphics_mode_t mode);
 void graphics_set_buffer(uint8_t* buffer, uint16_t width, uint16_t height);
 
 void graphics_set_offset(int x, int y);
+/* The first row of the Master System's picture on the 240 rows of the screen:
+ * 192 rows in the middle; 224 rows a little higher, the OSD fits below them */
+#define PICTURE_TOP(rows) ((rows) > 192 ? 4 : 24)
 
 void graphics_set_palette(uint8_t i, uint32_t color);
 

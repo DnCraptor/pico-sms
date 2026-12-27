@@ -32,6 +32,8 @@ void sms_frame(int skip_render)
 
     if(snd.log) snd.callback(0x00);
 
+    vdp_frame_start();
+
     const int lines = cart.pal ? LINES_PER_FRAME_PAL : LINES_PER_FRAME;
     for(vdp.line = 0; vdp.line < lines; vdp.line += 1)
     {

@@ -31,6 +31,7 @@ typedef struct
     int line;
     int left;
     uint8 limit;
+    int height;     /* the lines of the picture: 192 or 224 (vdp_frame_start) */
 }t_vdp;
 
 /* Global data */
@@ -46,6 +47,7 @@ uint8 vdp_hcounter_r(void);
 void vdp_data_w(int data);
 int vdp_data_r(void);
 void vdp_run(void);
+void vdp_frame_start(void);
 
 #endif /* _VDP_H_ */
 

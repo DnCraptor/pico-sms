@@ -1,3 +1,8 @@
+# v2.2.6
+
+- Master System: the 224-line mode of the VDP (Master System 2), for the Codemasters games: Micro Machines, and by its rules Fantastic Dizzy, Cosmic Spacehead and others. The picture was one colour
+- Master System: the picture is no longer blank when a game clears bit 0 of VDP register 2
+
 # v2.2.5
 
 - No more short stripes flashing at the left and right edges of the picture (Battlemaniacs): a line is shown when it is complete. The video output could show a line before its edge columns were blanked (by the game or by Overscan) or before its sprites were drawn

@@ -195,7 +195,7 @@ bool limit_fps = false;
 semaphore vga_start_semaphore;
 static volatile bool render_ready = false;
 
-extern "C" uint8_t SCREEN[192][256];
+extern "C" uint8_t SCREEN[BMP_ROWS][256];
 
 struct input_bits_t {
     bool a: true;
@@ -294,12 +294,25 @@ static bool gbbp_custom_exists();
 static void gbbp_try_install(const char* path);
 #endif
 
+/* The picture on the screen: a Master System game can switch the VDP between
+   192 and 224 lines */
+static int picture_rows = 192;
+static inline int vdp_rows() {
+    return !is_gg && vdp.height == 224 ? 224 : 192;
+}
+
+static void picture_place() {
+    picture_rows = vdp_rows();
+    graphics_set_offset(0, settings.by + (is_gg && settings.gg2x ? -16 : PICTURE_TOP(picture_rows)));
+    graphics_set_buffer((uint8_t *) SCREEN, 256, (uint16_t)picture_rows);
+}
+
 static void graphics_game_mode() {
 #if BACKPLANE
     apply_backplane(); // before the mode: no frame of the window without its picture
 #endif
     graphics_set_mode(is_gg ? (settings.gg2x ? GG_160x144x4x3 : GG_160x144) : GRAPHICSMODE_DEFAULT);
-    graphics_set_offset(0, settings.by + (is_gg && settings.gg2x ? -16 : 24));
+    picture_place();
 }
 
 void nespad_tick() {
@@ -735,7 +748,7 @@ static const uint16_t demo_seconds[] = { 15, 30, 45, 60, 120, 180, 300, 600 };
    game's picture: the box is 10 of the 240 rows high */
 static int osd_y() {
     if (is_gg && settings.gg2x) return 229; // the picture ends at row 227
-    int y = is_gg ? 203 : 223;              // at 191 (1:1) or 215
+    int y = is_gg ? 203 : picture_rows == 224 ? 229 : 223; // at 191 (1:1), 227 or 215
     // SELECT + UP / DOWN moves it, not on TFT and not with the backplane
     bool moves = true;
 #if defined(TFT)
@@ -794,7 +807,7 @@ static void osd_update() {
    texts reach these edges. */
 #define OVERSCAN_X 8
 
-/* render.c: after each line of the picture (SMS 256x192, GG 160x144 in it) */
+/* render.c: after each line of the picture (SMS 256x192 or 256x224, GG 160x144 in it) */
 extern "C" void __not_in_flash_func(sms_line_done)(int, uint8_t *dst) {
     if (!settings.overscan || is_gg) return;
     volatile uint8_t *const p = dst; // volatile: no memset call
@@ -2241,10 +2254,8 @@ void __noinline menu(bool running = true) {
 void __time_critical_func(render_core)() {
     multicore_lockout_victim_init();
 
-    const auto buffer = (uint8_t *) SCREEN;
-    graphics_set_buffer(buffer, 256, 192);
-    graphics_set_textbuffer(buffer);
-    graphics_set_offset(0, settings.by + (is_gg && settings.gg2x ? -16 : 24));
+    picture_place();
+    graphics_set_textbuffer((uint8_t *) SCREEN);
     graphics_init();
     graphics_set_bgcolor(0x000000);
     graphics_set_flashmode(settings.flash_line, settings.flash_frame);
@@ -2352,7 +2363,7 @@ static void frame_input() {
     if (pad1.select && !pad1.start && pad1.up != pad1.down) {
         if (++offset_frames % 6 == 1) {
             settings.by += pad1.up ? -1 : 1;
-            graphics_set_offset(0, settings.by + (is_gg && settings.gg2x ? -16 : 24));
+            picture_place();
         }
         pad1.up = pad1.down = false;
     } else {
@@ -2478,7 +2489,7 @@ int main() {
 
     bitmap.data = (uint8_t *) SCREEN;
     bitmap.pitch = bitmap.width = 256;
-    bitmap.height = 192;
+    bitmap.height = BMP_ROWS;
     bitmap.depth = 8;
 
     cart.rom = (uint8_t *) rom;
@@ -2579,6 +2590,7 @@ int main() {
 
             frame_input();
             sms_frame(0);
+            if (vdp_rows() != picture_rows) picture_place();
             /* The Master System's border has the backdrop colour (VDP register
                7), as the left column a game blanks (register 0, bit 5) */
             graphics_border = is_gg ? 0 : BACKDROP_COLOR;

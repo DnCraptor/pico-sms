@@ -23,7 +23,8 @@
 #define BMP_Y_OFFSET        ((cart.type == TYPE_GG) ? 24 : 0)
 
 #define BMP_WIDTH           (IS_GG ? 160 : 256)
-#define BMP_HEIGHT          (IS_GG ? 144 : 192)
+#define BMP_HEIGHT          (IS_GG ? 144 : vdp.height)
+#define BMP_ROWS            224     /* of SCREEN: the tallest picture */
 
 /* Mask for removing unused pixel data */
 #define PIXEL_MASK          (0x1F)
