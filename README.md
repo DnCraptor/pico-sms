@@ -89,8 +89,9 @@ launcher when the launcher started this firmware) last.
 System picture, where some games leave wrong tiles while they scroll. OFF by
 default. The Game Gear window is not changed.
 "TV system" is the Master System's: AUTO runs the games made for PAL consoles
-at 50 Hz and the others at 60 Hz; choose 50 Hz for a European game that is too
-fast (a changed or translated image is not recognized). Items that need a
+at 50 Hz and the others at 60 Hz. They are known by their CRC32 or by the file
+name: `(Europe)`, `(Europe, Brazil)` or `(E)`, but not `(USA, Europe)`. A
+changed or translated image without such a name needs "50 Hz". Items that need a
 running cartridge are grey without it. From the browser, Start / Play
 recording use the cartridge under the cursor.
 

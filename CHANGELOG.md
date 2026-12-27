@@ -1,3 +1,7 @@
+# v2.2.4
+
+- Master System: "TV system: AUTO" is 50 Hz also for the files with only Europe in the region of their name: `(Europe)`, `(Europe, Brazil)`, `(E)`; `(USA, Europe)` stays at 60 Hz
+
 # v2.2.3
 
 - Master System: 50 Hz. "TV system" in the menu: AUTO (50 Hz for the games made for PAL consoles, by the game list of Genesis Plus GX: Battlemaniacs, Sonic 2, The Addams Family and others), 60 Hz or 50 Hz. All games ran at 60 Hz, a PAL one is 1.2 times too fast there

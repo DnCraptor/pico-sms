@@ -3,6 +3,8 @@
  * whole image (zlib), as Genesis Plus GX does. */
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
+#include <strings.h>
 
 /* Cartridges by CRC32 of the image, from the game list of Genesis Plus GX
  * (core/cart_hw/sms_cart.c): the Codemasters mapper; Game Gear images of
@@ -109,6 +111,33 @@ static const uint32_t pal_crc[] = {
 static inline bool cart_crc_listed(const uint32_t *list, size_t count, uint32_t crc) {
     for (size_t i = 0; i < count; ++i)
         if (list[i] == crc) return true;
+    return false;
+}
+
+/* The region tag of a file name: "Alien 3 (Europe).sms", "... (Europe, Brazil)
+ * (En).sms" (No-Intro), "(E)", "(EB)" (GoodTools).  A game sold in Europe and
+ * not in a 60 Hz country was made for PAL consoles; "(USA, Europe)", "(UE)"
+ * and names without a tag are not such. */
+static inline bool cart_name_is_pal(const char *name) {
+    static const char *const pal[] = { "Europe", "E", "EB" };
+    static const char *const ntsc[] = { "USA", "Japan", "Korea", "Taiwan", "Asia" };
+    for (const char *p = strchr(name, '('); p; p = strchr(p, '(')) {
+        const char *const end = strchr(++p, ')');
+        if (!end) break;
+        bool in_europe = false, in_ntsc = false;
+        while (p < end) { // the regions of this pair of brackets
+            while (p < end && *p == ' ') ++p;
+            size_t n = 0;
+            while (p + n < end && p[n] != ',') ++n;
+            for (size_t i = 0; i < sizeof(pal) / sizeof(*pal); ++i)
+                if (strlen(pal[i]) == n && !strncasecmp(p, pal[i], n)) in_europe = true;
+            for (size_t i = 0; i < sizeof(ntsc) / sizeof(*ntsc); ++i)
+                if (strlen(ntsc[i]) == n && !strncasecmp(p, ntsc[i], n)) in_ntsc = true;
+            p += n;
+            if (p < end) ++p; // the comma
+        }
+        if (in_europe) return !in_ntsc;
+    }
     return false;
 }
 

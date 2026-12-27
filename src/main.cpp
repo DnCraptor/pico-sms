@@ -250,7 +250,8 @@ static char pathname[512];
 static inline FRESULT sd_mount() { return ch_services_sd_mount() ? FR_OK : FR_NOT_READY; }
 
 /* The TV system of the console: AUTO is 50 Hz for the games made for it
-   (cart_db.h), 60 Hz for the others; a Game Gear always has 60 Hz */
+   (cart_db.h: by the CRC32 or the region in the file name), 60 Hz for the
+   others; a Game Gear always has 60 Hz */
 static bool rom_pal = false;
 static bool tv_pal() {
     if (rom_file_gg || settings.tv_system == TV_60HZ) return false;
@@ -2401,7 +2402,7 @@ static bool __noinline start_game() {
     const uint32_t crc = cart_crc32(cart.rom, rom_size);
     is_gg = rom_file_gg && !cart_crc_listed(ggms_crc, count_of(ggms_crc), crc);
     cart.type = is_gg ? TYPE_GG : TYPE_SMS;
-    rom_pal = cart_crc_listed(pal_crc, count_of(pal_crc), crc);
+    rom_pal = cart_crc_listed(pal_crc, count_of(pal_crc), crc) || cart_name_is_pal(filename);
     cart.pal = tv_pal();
     cart.mapper = cart_crc_listed(codies_crc, count_of(codies_crc), crc) ? MAPPER_CODIES : MAPPER_SEGA;
     cart.pages = (rom_size + 0x3fff) / 0x4000;
