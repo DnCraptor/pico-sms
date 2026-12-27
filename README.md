@@ -96,7 +96,9 @@ Original (the console's colours) or CUSTOM: the colours with their hue
 turned and their saturation scaled, brightness kept. A palette linked to a
 game (F7, F8, "Link palette to game") is in `/.config/sms/<game>.ini` and is
 used for that game only; the settings keep their own. "Unlink all sticky
-game palettes" moves the `.ini` files to `/.config/sms/unlinked/`.
+game palettes" moves the `.ini` files to `/.config/sms/unlinked/`. There is no
+CUSTOM palette until F7, or F6 and then F8, make one: the menu items are grey
+till then.
 
 ## Cartridges
 `.sms` and `.gg` images. Cartridge facts the image does not carry are taken
@@ -138,7 +140,8 @@ versions (`\SMS\*.save`, `\SMS\emulator.cfg`) are still read.
 A recording is the input of both pads and START from the cartridge's reset.
 A save state keeps the movie position: loading it during recording
 continues the movie from there. Demo plays the cartridges of a folder one
-after another for the "Demo time", with the name and the time left on screen.
+after another for the "Demo time", with the name and the time left below the
+picture (the time of a recording is there too).
 
 ## Clocks
 Menu -> Clocks: CPU clock, voltage (RP2350) and flash speed, applied at once

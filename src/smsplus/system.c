@@ -53,6 +53,9 @@ void emu_system_init(int rate)
 
 void audio_init(int rate)
 {
+    /* The buffers are kept: allocated once, not again for every cartridge */
+    static signed short int *buffer[2];
+
     /* Clear sound context */
     memset(&snd, 0, sizeof(t_snd));
 
@@ -67,8 +70,10 @@ void audio_init(int rate)
     snd.bufsize = (rate / 60);
 
     /* Sound output */
-    snd.buffer[0] = (signed short int *)malloc(snd.bufsize * 2);
-    snd.buffer[1] = (signed short int *)malloc(snd.bufsize * 2);
+    if(!buffer[0]) buffer[0] = (signed short int *)malloc(snd.bufsize * 2);
+    if(!buffer[1]) buffer[1] = (signed short int *)malloc(snd.bufsize * 2);
+    snd.buffer[0] = buffer[0];
+    snd.buffer[1] = buffer[1];
     if(!snd.buffer[0] || !snd.buffer[1]) return;
     memset(snd.buffer[0], 0, snd.bufsize * 2);
     memset(snd.buffer[1], 0, snd.bufsize * 2);

@@ -34,6 +34,16 @@ void save_render(FIL* f) {
     f_write(f, &freePtr, sizeof(freePtr), &wb);
 }
 
+/* Every tile store free, no tile cached.  Both tables together: a store
+   still marked used without a tile pointing at it is never freed again, and
+   when all of them are such, getCache() looks for a free one forever. */
+static void cache_reset(void) {
+    int i;
+    for(i = 0; i < 512*4; i += 1) cachePtr[i] = -1;
+    for(i = 0; i < CACHEDTILES; i += 1) cacheStoreUsed[i] = 0;
+    cacheKillPtr = freePtr = 0;
+}
+
 void load_render(FIL* f) {
     UINT rb;
     f_read(f, cachePtr, sizeof(cachePtr), &rb);
@@ -42,6 +52,7 @@ void load_render(FIL* f) {
     f_read(f, &is_vram_dirty, sizeof(is_vram_dirty), &rb);
     f_read(f, &cacheKillPtr, sizeof(cacheKillPtr), &rb);
     f_read(f, &freePtr, sizeof(freePtr), &rb);
+    cache_reset(); /* made again from the loaded VRAM: older states can hold lost stores */
 }
 
 /* Pixel look-up table */
@@ -255,8 +266,7 @@ void render_reset(void)
     }
 
     /* Invalidate pattern cache */
-	for (i=0; i<512*4; i++) cachePtr[i]=-1;
-	for (i=0; i<512; i++) vramMarkTileDirty(i);
+    cache_reset();
 
     /* Set up viewport size */
     if(IS_GG)
@@ -309,7 +319,7 @@ void render_line(int line)
         }
     }
 
-    sms_osd_line(line, linebuf); /* main.cpp: Demo / REC text */
+    sms_line_done(line, linebuf); /* main.cpp: Overscan */
 }
 
 

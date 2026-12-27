@@ -676,6 +676,26 @@ static void __noinline __not_in_flash_func(tv_step_line)(uint8_t* base, const ui
         tv_px_exact(base, border, tv_step_start[b], count - tv_step_start[b]);
 }
 
+/* A line of the OSD box in the middle of the active line: 3 samples a pixel,
+ * as the text mode */
+static void __noinline __not_in_flash_func(tv_osd_line)(uint8_t* base, const uint32_t* conv, const int y, const int img_W) {
+    const graphics_osd_t* const osd = graphics_osd;
+    if (!osd) return;
+    const unsigned row = (unsigned)(y - osd->y);
+    if (row >= OSD_ROWS) return;
+    const uint8_t* const bits = osd->bits[row];
+    int cols = osd->cols;
+    if (cols > (img_W - 2 * 3 * OSD_PAD) / 18) cols = (img_W - 2 * 3 * OSD_PAD) / 18;
+    const uint32_t fg = conv[OSD_FG], bg = conv[OSD_BG];
+    unsigned at = (unsigned)(img_W / 2 - cols * 9);
+    tv_px_exact(base, bg, at - 3 * OSD_PAD, 3 * OSD_PAD);
+    for (int c = 0; c < cols; c++) {
+        unsigned glyph = bits[c];
+        for (int i = 6; i--; glyph >>= 1, at += 3) tv_px_exact(base, glyph & 1 ? fg : bg, at, 3);
+    }
+    tv_px_exact(base, bg, at, 3 * OSD_PAD);
+}
+
 /* -funroll-loops (CMakeLists) makes this handler large in RAM; the pixel
  * loops are in the kernels above and need no unrolling here. */
 static bool __attribute__((optimize("no-unroll-loops", "no-tree-loop-distribute-patterns")))
@@ -1143,8 +1163,8 @@ __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) {
             }
             else {
                 //зона изображения
-
-
+                uint8_t* const image = output_buffer8;
+                const int image_y = y; // GG_160x144x4x3 changes y
 
                 if (input_buffer != NULL)
                     switch (tv_out_mode.mode_bpp) {
@@ -1233,6 +1253,8 @@ __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) {
                         default: // the other modes are not drawn by this driver
                             break;
                     }
+                if (graphics_osd && tv_out_mode.mode_bpp != TEXTMODE_DEFAULT)
+                    tv_osd_line(image, conv_color[li], image_y, video_mode.img_W);
             }
         }
 

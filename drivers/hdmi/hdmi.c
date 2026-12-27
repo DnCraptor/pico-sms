@@ -344,6 +344,9 @@ static void __scratch_y("hdmi_driver") dma_handler_HDMI() {
         }
 
 
+        if (graphics_osd && graphics_mode != TEXTMODE_DEFAULT && graphics_mode != TEXTMODE_53x30)
+            graphics_osd_line(activ_buf + 72, line / 2);
+
         // memset(activ_buf,2,320);//test
 
         //ССИ

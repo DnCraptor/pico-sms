@@ -94,6 +94,26 @@ void graphics_set_bgcolor(uint32_t color888);
 /* The palette index around the picture, read by the scanline code. */
 extern volatile uint8_t graphics_border;
 
+/* One line of text (Demo, REC) in a black box, drawn by the scanline code
+ * over its line of the 320 x 240 screen in the game modes: below the game's
+ * picture, never in its buffer.  The glyph rows are prepared in RAM by
+ * graphics_set_osd() (core 0), the scanline code only reads them. */
+#define OSD_COLS 40
+#define OSD_ROWS 10    // the text and a row of the box above and below it
+#define OSD_PAD 2      // pixels of the box at the left and at the right
+typedef struct {
+    int16_t y;         // the first row of the box, odd (vga.c: the line buffers alternate)
+    uint8_t cols;
+    uint8_t bits[OSD_ROWS][OSD_COLS]; // bit 0: the left pixel of 6
+} graphics_osd_t;
+extern const graphics_osd_t* volatile graphics_osd; // NULL: none
+#define OSD_FG 215     // white and black of the text mode palette
+#define OSD_BG 200
+/* text NULL or "": none; y: the first row of the box */
+void graphics_set_osd(const char* text, int y);
+/* HDMI, TV: the box over a line of 320 palette indices, y: 0..239 */
+void graphics_osd_line(uint8_t* line, int y);
+
 void graphics_set_flashmode(bool flash_line, bool flash_frame);
 
 void draw_text(const char string[TEXTMODE_COLS + 1], uint32_t x, uint32_t y, uint8_t color, uint8_t bgcolor);

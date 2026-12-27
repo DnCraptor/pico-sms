@@ -480,6 +480,7 @@ static void __scratch_x("tv_main_loop") main_video_loopTV() {
                         }
                 }
                 else*/
+                uint8_t* const image = output_buffer;
                 if (graphics_buffer.data)
                 switch (graphics_mode) {
                     case GG_160x144: {
@@ -554,6 +555,7 @@ static void __scratch_x("tv_main_loop") main_video_loopTV() {
                         break;
                     }
                 }
+                if (graphics_osd && graphics_mode != TEXTMODE_DEFAULT) graphics_osd_line(image, y);
             }
             // //test
             // memset(out_buf8,0,v_mode.H_len-v_mode.begin_img_shx);

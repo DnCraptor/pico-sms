@@ -408,8 +408,6 @@ static uint32_t cram_rgb[32];          // the colours of the VDP (render.c)
 static bool palette_temp_active = false;
 static uint16_t palette_temp_hue = 0;
 static uint8_t palette_temp_sat = 100;
-#define OSD_FG 64 // the OSD text: palette entries the VDP does not use
-#define OSD_BG 65
 
 static uint32_t turn_color(const uint32_t c, const uint16_t hue, const uint8_t sat) {
     if (hue == 0 && sat == 100) return c;
@@ -446,8 +444,12 @@ extern "C" void sms_palette_set(int index, uint32_t rgb) {
 static void palette_apply() {
     for (int i = 0; i < (int)count_of(cram_rgb); ++i)
         graphics_set_palette((uint8_t)i, shown_color(cram_rgb[i]));
-    graphics_set_palette(OSD_FG, RGB888(0xff, 0xff, 0xff));
-    graphics_set_palette(OSD_BG, RGB888(0, 0, 0));
+}
+
+/* CUSTOM is a turn of the console's colours: without one (F7 or F6 + F8 make
+   it) it would be the same as Original */
+static bool palette_custom_exists() {
+    return settings.custom_hue != 0 || settings.custom_sat != 100;
 }
 
 static void palette_random_turn(uint16_t &hue, uint8_t &sat) {
@@ -711,28 +713,35 @@ static uint64_t demo_game_started_at = 0;
 static uint64_t demo_title_until = 0;
 static const uint16_t demo_seconds[] = { 15, 30, 45, 60, 120, 180, 300, 600 };
 
-/* One text line over the bottom of the game picture (Demo, REC), drawn into
-   the lines as render.c finishes them: no change of the video drivers. */
-static char osd_text[40];
-static volatile uint8_t osd_len = 0;
+/* The Demo / REC text, drawn by the video drivers (graphics_osd) below the
+   game's picture: the box is 10 of the 240 rows high */
+static int osd_y() {
+    if (is_gg && settings.gg2x) return 229; // the picture ends at row 227
+    int y = is_gg ? 203 : 223;              // at 191 (1:1) or 215
+    // SELECT + UP / DOWN moves it, not on TFT and not with the backplane
+    bool moves = true;
+#if defined(TFT)
+    moves = false;
+#elif BACKPLANE
+    moves = !(is_gg && settings.backplane);
+#endif
+    if (moves) y += settings.by;
+    return y < 229 ? y : 229;
+}
 
 static void osd_set(const char *text) {
-    if (!text || !text[0]) {
-        osd_len = 0;
-        return;
-    }
-    size_t len = strlen(text);
-    const size_t max = is_gg ? 24 : sizeof(osd_text) - 1; // the Game Gear shows 160 pixels
-    if (len > max) len = max;
-    osd_len = 0;
-    memcpy(osd_text, text, len);
-    osd_text[len] = '\0';
-    __dmb();
-    osd_len = (uint8_t)len;
+    static char shown[OSD_COLS + 1] = "";
+    static int shown_y = 0;
+    if (!text) text = "";
+    const int y = osd_y();
+    if (y == shown_y && strcmp(text, shown) == 0) return;
+    snprintf(shown, sizeof(shown), "%s", text);
+    shown_y = y;
+    graphics_set_osd(shown, y);
 }
 
 static void osd_update() {
-    char text[sizeof(osd_text)];
+    char text[OSD_COLS + 1];
     text[0] = '\0';
     const uint64_t now = time_us_64();
     if (demo_active && demo_game_started_at) {
@@ -740,7 +749,7 @@ static void osd_update() {
         const uint64_t duration_us = (uint64_t)demo_seconds[idx] * 1000000ull;
         const uint64_t elapsed = now - demo_game_started_at;
         const unsigned left = (unsigned)(((elapsed < duration_us ? duration_us - elapsed : 0) + 999999ull) / 1000000ull);
-        char title[24] = "";
+        char title[34] = "";
         if (settings.demo_name && now < demo_title_until) {
             const char *dot = strrchr(demo_current_name, '.');
             size_t len = dot ? (size_t)(dot - demo_current_name) : strlen(demo_current_name);
@@ -757,7 +766,7 @@ static void osd_update() {
         snprintf(text, sizeof(text), "REC %02lu:%02lu:%02lu", (unsigned long)(s / 3600u),
                  (unsigned long)((s / 60u) % 60u), (unsigned long)(s % 60u));
     }
-    if (strcmp(text, osd_len ? osd_text : "") != 0) osd_set(text);
+    osd_set(text);
 }
 
 /* Overscan (Master System): the 8 pixels at the left and at the right, a tile
@@ -768,26 +777,11 @@ static void osd_update() {
 #define OVERSCAN_X 8
 
 /* render.c: after each line of the picture (SMS 256x192, GG 160x144 in it) */
-extern "C" void __not_in_flash_func(sms_osd_line)(int line, uint8_t *dst) {
-    if (settings.overscan && !is_gg) {
-        volatile uint8_t *const p = dst; // volatile: no memset call
-        const uint8_t border = BACKDROP_COLOR;
-        for (int x = 0; x < OVERSCAN_X; ++x) p[x] = p[255 - x] = border;
-    }
-    const unsigned len = osd_len;
-    const int y0 = is_gg ? 152 : 176;
-    if (!len || line < y0 || line >= y0 + 8) return;
-    const int row = line - y0;
-    const int width = (int)len * 6;
-    const int x0 = 128 - width / 2;
-    for (int x = x0 - 2; x < x0 + width + 2; ++x)
-        if (x >= 0 && x < 256) dst[x] = OSD_BG;
-    for (unsigned c = 0; c < len; ++c) {
-        uint8_t bits = font_6x8[(uint8_t)osd_text[c] * 8 + row];
-        uint8_t *p = dst + x0 + (int)c * 6;
-        for (int gx = 0; gx < 6; ++gx, bits >>= 1)
-            if (bits & 1) p[gx] = OSD_FG;
-    }
+extern "C" void __not_in_flash_func(sms_line_done)(int, uint8_t *dst) {
+    if (!settings.overscan || is_gg) return;
+    volatile uint8_t *const p = dst; // volatile: no memset call
+    const uint8_t border = BACKDROP_COLOR;
+    for (int x = 0; x < OVERSCAN_X; ++x) p[x] = p[255 - x] = border;
 }
 
 static bool is_rom_filename(const char *name) {
@@ -1280,6 +1274,7 @@ static void settings_sanitize() {
     if (settings.palette > 1) settings.palette = 0;
     if (settings.custom_hue > 359) settings.custom_hue = 0;
     if (settings.custom_sat < 50 || settings.custom_sat > 150) settings.custom_sat = 100;
+    if (!palette_custom_exists()) settings.palette = 0;
     if (settings.save_slot > 8) settings.save_slot = 0;
     settings.backplane = settings.backplane ? 1 : 0;
     if (settings.backplane_skin > BACKPLANE_CUSTOM) settings.backplane_skin = BACKPLANE_GG_BLACK;
@@ -1516,9 +1511,9 @@ static bool load_game_palette_ini() {
     if (3 != sscanf(data, "[palette]\r\npalette=%u\r\nhue=%u\r\nsat=%u", &palette, &hue, &sat))
         return false;
     if (palette > 1 || hue > 359 || sat < 50 || sat > 150) return false;
-    settings.palette = (uint8_t)palette;
     settings.custom_hue = (uint16_t)hue;
     settings.custom_sat = (uint8_t)sat;
+    settings.palette = palette && palette_custom_exists();
     return true;
 }
 
@@ -1553,6 +1548,19 @@ static bool game_ini_action() {
     }
     palette_apply();
     return false;
+}
+
+/* A game has a linked palette (for the menu) */
+static bool any_game_palette_linked() {
+    static DIR dir;
+    bool found = false;
+    if (sd_mount() != FR_OK || f_opendir(&dir, CONFIG_DIR) != FR_OK) return false;
+    while (!found && f_readdir(&dir, &sms_info) == FR_OK && sms_info.fname[0]) {
+        const char *dot = strrchr(sms_info.fname, '.');
+        found = !(sms_info.fattrib & AM_DIR) && dot && !strcasecmp(dot, ".ini");
+    }
+    f_closedir(&dir);
+    return found;
 }
 
 /* "Unlink all sticky game palettes": the game .ini files are moved to
@@ -1955,13 +1963,17 @@ static_assert(MENU_ITEMS_NUMBER <= TEXTMODE_ROWS - 2, "the menu must fit the scr
 
 static bool menu_from_browser = false;  // the menu was opened by F10 in the browser
 static bool menu_relaunch_rom = false;  // Start/Play recording: the cartridge starts again
+static bool menu_palettes_linked = false; // there is something for "Unlink all"
 
 /* the items that need the running cartridge are grey without it */
 static bool menu_item_available(const MenuItem &item, const bool running) {
     if (item.type == NONE) return false;
     if (item.type == RETURN) return running;
-    if (item.callback == &save || item.callback == &load || item.type == GAME_INI)
-        return running && rom_size;
+    if (item.callback == &save || item.callback == &load) return running && rom_size;
+    // without a CUSTOM palette there is nothing to choose or to link
+    if (item.value == &settings.palette) return palette_custom_exists();
+    if (item.type == GAME_INI) return running && rom_size && (game_ini_linked || palette_custom_exists());
+    if (item.type == UNLINK_ALL) return menu_palettes_linked;
 #if BACKPLANE
     // the picture is around the 1:1 window only; CUSTOM needs an installed file
     if (item.value == &settings.backplane) return !settings.gg2x;
@@ -2009,6 +2021,7 @@ void __noinline menu(bool running = true) {
         f_stat("/.firmware", &sms_info) == FR_OK && !(sms_info.fattrib & AM_DIR);
     const uint8_t palette_before[3] = { settings.palette, (uint8_t)(settings.custom_hue >> 1),
                                         settings.custom_sat };
+    menu_palettes_linked = any_game_palette_linked();
     unsigned current_item = 0;
     while (!menu_item_available(menu_items[current_item], running))
         current_item = (current_item + 1) % MENU_ITEMS_NUMBER;
@@ -2030,7 +2043,8 @@ void __noinline menu(bool running = true) {
             pressed = 0;
             if (!(held & (MENU_BTN_START | MENU_BTN_SELECT))) wait_release = false;
         }
-        const bool activate = (pressed & MENU_BTN_START) && !(held & MENU_BTN_SELECT);
+        const bool activate = (pressed & MENU_BTN_START) && !(held & MENU_BTN_SELECT) &&
+                              menu_item_available(menu_items[current_item], running);
         if (pressed & (MENU_BTN_DOWN | MENU_BTN_UP)) {
             const int dir = (pressed & MENU_BTN_DOWN) ? 1 : -1;
             for (unsigned n = 0; n < MENU_ITEMS_NUMBER; ++n) {
@@ -2114,6 +2128,7 @@ void __noinline menu(bool running = true) {
                             char line[TEXTMODE_COLS];
                             snprintf(line, sizeof(line), "Unlinked: %u (to " CONFIG_DIR "/unlinked)",
                                      unlink_all_game_palettes());
+                            menu_palettes_linked = any_game_palette_linked();
                             while (menu_buttons() & MENU_BTN_START) sleep_ms(10);
                             menu_message(line);
                             menu_draw_frame();
@@ -2139,8 +2154,10 @@ void __noinline menu(bool running = true) {
                         break;
                 }
                 if (nullptr != item->callback && activate) {
-                    if (item->type == GAME_INI) item->callback();
-                    else exit = item->callback();
+                    if (item->type == GAME_INI) {
+                        item->callback();
+                        menu_palettes_linked = any_game_palette_linked();
+                    } else exit = item->callback();
                 }
             }
             static char result[TEXTMODE_COLS + 1];

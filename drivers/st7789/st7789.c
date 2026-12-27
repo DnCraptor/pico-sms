@@ -246,6 +246,26 @@ static inline __attribute__((always_inline)) void lcd_put_blank(const uint16_t c
     for (int i = SCREEN_WIDTH; i > 0; --i) st7789_lcd_put_pixel(pio, sm, c0);
 }
 
+/* The rows of the OSD box (outside of the picture): the border and the box */
+static bool __noinline __not_in_flash_func(lcd_put_osd)(const int y, const uint16_t c0) {
+    const graphics_osd_t* const osd = graphics_osd;
+    if (!osd) return false;
+    const unsigned row = (unsigned)(y - osd->y);
+    if (row >= OSD_ROWS) return false;
+    const uint8_t* const bits = osd->bits[row];
+    const int cols = osd->cols;
+    const int pad = SCREEN_WIDTH / 2 - cols * 3 - OSD_PAD;
+    for (int i = pad; i > 0; --i) st7789_lcd_put_pixel(pio, sm, c0);
+    for (int i = OSD_PAD; i > 0; --i) st7789_lcd_put_pixel(pio, sm, 0x0000);
+    for (int c = 0; c < cols; ++c) {
+        unsigned glyph = bits[c];
+        for (int i = 6; i > 0; --i, glyph >>= 1) st7789_lcd_put_pixel(pio, sm, glyph & 1 ? 0xFFFF : 0x0000);
+    }
+    for (int i = OSD_PAD; i > 0; --i) st7789_lcd_put_pixel(pio, sm, 0x0000);
+    for (int i = pad; i > 0; --i) st7789_lcd_put_pixel(pio, sm, c0);
+    return true;
+}
+
 // main RAM, not SCRATCH_Y (the RP2040 core0 stack lives there)
 __inline void __not_in_flash("refresh_lcd") refresh_lcd() {
     switch (graphics_mode) {
@@ -279,6 +299,7 @@ __inline void __not_in_flash("refresh_lcd") refresh_lcd() {
             start_pixels();
             const uint16_t c0 = palette[graphics_border];
             for (int y = 0; y < SCREEN_HEIGHT; ++y) {
+                if (lcd_put_osd(y, c0)) continue;
                 const int row = y - (SCREEN_HEIGHT - 192) / 2;
                 if (row < 0 || row >= 192) lcd_put_blank(c0);
                 else lcd_put_row(graphics_buffer + row * graphics_buffer_width,
@@ -294,6 +315,7 @@ __inline void __not_in_flash("refresh_lcd") refresh_lcd() {
             start_pixels();
             const uint16_t c0 = palette[graphics_border];
             for (int y = 0; y < SCREEN_HEIGHT; ++y) {
+                if (lcd_put_osd(y, c0)) continue;
                 const int row = y - (SCREEN_HEIGHT - 144) / 2;
                 if (row < 0 || row >= 144) lcd_put_blank(c0);
                 else lcd_put_row(graphics_buffer + (24 + row) * graphics_buffer_width + 48,
@@ -308,6 +330,7 @@ __inline void __not_in_flash("refresh_lcd") refresh_lcd() {
             start_pixels();
             const uint16_t c0 = palette[graphics_border];
             for (int y = 0; y < SCREEN_HEIGHT; ++y) {
+                if (lcd_put_osd(y, c0)) continue;
                 const int line = y - (SCREEN_HEIGHT - 216) / 2;
                 if (line < 0 || line >= 216) {
                     lcd_put_blank(c0);

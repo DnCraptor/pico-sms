@@ -70,6 +70,30 @@ static uint16_t* txt_palette_fast = NULL;
 enum graphics_mode_t graphics_mode;
 
 
+/* A row of the OSD box (y: 0..239, two screen lines each) with the border or
+ * the backplane at its sides, in one pass.  The rows alternate the two line
+ * buffers, the first one takes the buffer that the row before did not: a row
+ * is never drawn into the buffer on the screen. */
+static void __noinline __not_in_flash_func(vga_osd_row)(const graphics_osd_t* osd, const int y,
+                                                        const uint16_t* pal) {
+    uint32_t** const buffer = &lines_pattern[2 + (y & 1)];
+    volatile uint16_t* out = (uint16_t *)*buffer + shift_picture / 2; // volatile: no memset calls
+    const uint8_t* const bits = osd->bits[y - osd->y];
+    const uint8_t* const bp = graphics_mode == GG_160x144 && backplane_cells ? backplane_cells + y * BACKPLANE_W : NULL;
+    const uint16_t c0 = pal[graphics_border], bg = palette16_mask, fg = palette16_mask | 0x3f3f;
+    const int cols = osd->cols;
+    const int left = 160 - cols * 3 - OSD_PAD;
+    for (int x = 0; x < left; x++) *out++ = bp ? pal[bp[x]] : c0;
+    for (int i = OSD_PAD; i--;) *out++ = bg;
+    for (int c = 0; c < cols; c++) {
+        unsigned glyph = bits[c];
+        for (int i = 6; i--; glyph >>= 1) *out++ = glyph & 1 ? fg : bg;
+    }
+    for (int i = OSD_PAD; i--;) *out++ = bg;
+    for (int x = 320 - left; x < 320; x++) *out++ = bp ? pal[bp[x]] : c0;
+    dma_channel_set_read_addr(dma_chan_ctrl, buffer, false);
+}
+
 void __time_critical_func() dma_handler_VGA() {
     dma_hw->ints0 = 1u << dma_chan_ctrl;
     static uint32_t frame_number = 0;
@@ -109,6 +133,16 @@ void __time_critical_func() dma_handler_VGA() {
     } //если нет видеобуфера - рисуем пустую строку
 
     int y, line_number;
+
+    const graphics_osd_t* const osd = graphics_osd;
+    if (osd && (graphics_mode == GRAPHICSMODE_DEFAULT || graphics_mode == GG_160x144 || graphics_mode == GG_160x144x4x3)) {
+        y = (int)(screen_line >> 1);
+        if ((unsigned)(y - osd->y) < OSD_ROWS) {
+            if (!(screen_line & 1))
+                vga_osd_row(osd, y, palette[((y & is_flash_line) + (frame_number & is_flash_frame)) & 1]);
+            return;
+        }
+    }
 
     uint32_t* * output_buffer = &lines_pattern[2 + (screen_line & 1)];
     switch (graphics_mode) {
