@@ -8,7 +8,6 @@
 /* SMS context */
 typedef struct
 {
-    uint8 *dummy; //JMD: Point this into outher space plz.
     uint8 ram[0x2000];
     uint8 sram[0x8000];
     // uint8 *sram;

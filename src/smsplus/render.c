@@ -19,40 +19,17 @@ static int16 cachePtr[512*4];				//(tile+attr<<9) -> cache tile store index (i<<
 static uint8 cacheStore[CACHEDTILES*64];	//Tile store
 static uint8 cacheStoreUsed[CACHEDTILES];	//Marks if a tile is used
 
-static uint8 is_vram_dirty;
-
 static int cacheKillPtr = 0;
 static int freePtr = 0;
-
-void save_render(FIL* f) {
-    UINT wb;
-    f_write(f, cachePtr, sizeof(cachePtr), &wb);
-    f_write(f, cacheStore, sizeof(cacheStore), &wb);
-    f_write(f, cacheStoreUsed, sizeof(cacheStoreUsed), &wb);
-    f_write(f, &is_vram_dirty, sizeof(is_vram_dirty), &wb);
-    f_write(f, &cacheKillPtr, sizeof(cacheKillPtr), &wb);
-    f_write(f, &freePtr, sizeof(freePtr), &wb);
-}
 
 /* Every tile store free, no tile cached.  Both tables together: a store
    still marked used without a tile pointing at it is never freed again, and
    when all of them are such, getCache() looks for a free one forever. */
-static void cache_reset(void) {
+void cache_reset(void) {
     int i;
     for(i = 0; i < 512*4; i += 1) cachePtr[i] = -1;
     for(i = 0; i < CACHEDTILES; i += 1) cacheStoreUsed[i] = 0;
     cacheKillPtr = freePtr = 0;
-}
-
-void load_render(FIL* f) {
-    UINT rb;
-    f_read(f, cachePtr, sizeof(cachePtr), &rb);
-    f_read(f, cacheStore, sizeof(cacheStore), &rb);
-    f_read(f, cacheStoreUsed, sizeof(cacheStoreUsed), &rb);
-    f_read(f, &is_vram_dirty, sizeof(is_vram_dirty), &rb);
-    f_read(f, &cacheKillPtr, sizeof(cacheKillPtr), &rb);
-    f_read(f, &freePtr, sizeof(freePtr), &rb);
-    cache_reset(); /* made again from the loaded VRAM: older states can hold lost stores */
 }
 
 /* Pixel look-up table */
@@ -544,8 +521,9 @@ void render_obj(int line)
             if(vdp.reg[1] & 0x01)
             {
                 int x;
-				ctp=getCache((n&0x1ff)+((line - yp) >> 3), (n>>9)&3);
-                uint8 *cache_ptr = (uint8 *)&ctp[(((line - yp) >> 1) << 3)];
+				/* every line of the pattern twice: the row and the tile (8x16) of half the line */
+				ctp=getCache((n&0x1ff)+((line - yp) >> 4), (n>>9)&3);
+                uint8 *cache_ptr = (uint8 *)&ctp[(((line - yp) >> 1) << 3)&0x38];
 
                 /* Draw sprite line */
                 for(x = start; x < end; x += 1)

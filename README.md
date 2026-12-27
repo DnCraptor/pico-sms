@@ -82,12 +82,15 @@ joysticks on the NES connector are read by Common.
 Return to game, Save state, Load state, Reset to ROM select, Start recording
 game, Play recording game, Demo time / name OSD / timer OSD, Start Demo, the
 settings (Swap AB, GG 2x, GG backplane and GG skin on RP2350, VGA flash
-line/frame, Overscan, Palette, Link palette to game, Clocks with the current
+line/frame, Overscan, TV system, Palette, Link palette to game, Clocks with the current
 CPU and flash speed), Unlink all sticky game palettes, Hard Reset (Return to
 launcher when the launcher started this firmware) last.
 "Overscan: ON" hides the 8 pixels at the left and at the right of the Master
 System picture, where some games leave wrong tiles while they scroll. OFF by
-default. The Game Gear window is not changed. Items that need a
+default. The Game Gear window is not changed.
+"TV system" is the Master System's: AUTO runs the games made for PAL consoles
+at 50 Hz and the others at 60 Hz; choose 50 Hz for a European game that is too
+fast (a changed or translated image is not recognized). Items that need a
 running cartridge are grey without it. From the browser, Start / Play
 recording use the cartridge under the cursor.
 
@@ -106,7 +109,8 @@ by its CRC32 from the game list of Genesis Plus GX: the Codemasters mapper
 (Micro Machines 1 and 2, Cosmic Spacehead, Dropzone, Fantastic Dizzy, Pete
 Sampras Tennis, Ernie Els Golf with its cartridge RAM and others) and the
 Game Gear images of Master System games, which the Game Gear runs in its SMS
-mode (SMS palette and 256x192 picture, START is PAUSE). The battery RAM of a
+mode (SMS palette and 256x192 picture, START is PAUSE), and the games that
+need the 50 Hz of a PAL console. The battery RAM of a
 cartridge is kept in `/.config/sms/<cartridge>.sav`: written once the game
 changed it, when the menu or the browser opens and every 5 seconds (not
 during the Demo or a replay). The Game Gear window (1:1 or "GG 2x") is
@@ -134,10 +138,13 @@ the cartridges (`<cartridge>.sav`), the settings
 (`<platform>/<video>/emulator.cfg`, with `clocks.cfg`), the installed
 backplane (`backplane.gbbp`), the game palettes and
 the recordings (`replay/<cartridge>.smr`). States and settings of older
-versions (`\SMS\*.save`, `\SMS\emulator.cfg`) are still read.
+versions (`\SMS\*.save`, `\SMS\emulator.cfg`) are still read. A save state
+does not depend on the build (`src/smsplus/state.h`), from v2.2.3 on; older
+firmware cannot read it.
 
 ## Recording and Demo
-A recording is the input of both pads and START from the cartridge's reset.
+A recording is the input of both pads and START from the cartridge's reset;
+it is played with the TV system it was recorded with.
 A save state keeps the movie position: loading it during recording
 continues the movie from there. Demo plays the cartridges of a folder one
 after another for the "Demo time", with the name and the time left below the

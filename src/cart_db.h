@@ -6,7 +6,8 @@
 
 /* Cartridges by CRC32 of the image, from the game list of Genesis Plus GX
  * (core/cart_hw/sms_cart.c): the Codemasters mapper; Game Gear images of
- * Master System games, which the Game Gear runs in its SMS mode. */
+ * Master System games, which the Game Gear runs in its SMS mode; games for
+ * PAL consoles. */
 static const uint32_t codies_crc[] = {
     0x29822980u, // Cosmic Spacehead
     0x8813514Bu, // Excellent Dizzy Collection, The [Proto]
@@ -75,6 +76,34 @@ static const uint32_t ggms_crc[] = {
     0xD282EF71u, // Submarine Attack (TW) [SMS-GG]
     0x7BB81E3Du, // Taito Chase H.Q (J) [SMS-GG]
     0x98CF1254u, // Thunder Blade (TW) [SMS-GG]
+};
+
+/* Master System games made for 50 Hz: they need the PAL timing (REGION_EUROPE
+ * in the list), on a 60 Hz console they run 1.2 times too fast. */
+static const uint32_t pal_crc[] = {
+    0x29822980u, // Cosmic Spacehead
+    0x8813514Bu, // Excellent Dizzy Collection, The [Proto]
+    0xB9664AE1u, // Fantastic Dizzy
+    0xA577CE46u, // Micro Machines
+    0x72420F38u, // Addams Family, The
+    0x2D48C1D3u, // Back to the Future Part III
+    0x1CBB7BF1u, // Battlemaniacs (BR)
+    0x1B10A951u, // Bram Stoker's Dracula
+    0xC0E25D62u, // California Games II
+    0x45C50294u, // Jogos de Verao II (BR)
+    0xC9DBF936u, // Home Alone
+    0xA109A6FEu, // Power Strike II
+    0x0047B615u, // Predator2
+    0xF42E145Cu, // Quest for the Shaven Yak Starring Ren Hoek & Stimpy (BR)
+    0x9F951756u, // RoboCop 3
+    0xF8176918u, // Sensible Soccer
+    0x1575581Du, // Shadow of the Beast
+    0x96B3F29Eu, // Sonic Blast (BR)
+    0x5B3B922Cu, // Sonic the Hedgehog 2 [V0]
+    0xD6F2BFCAu, // Sonic the Hedgehog 2 [V1]
+    0xCA1D3752u, // Space Harrier [50 Hz]
+    0x85CFC9C9u, // Taito Chase H.Q.
+    0x332A847Du, // NBA Jam [Proto]
 };
 
 static inline bool cart_crc_listed(const uint32_t *list, size_t count, uint32_t crc) {

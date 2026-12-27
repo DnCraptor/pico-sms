@@ -27,6 +27,7 @@
 #include "render.h"
 #include "sn76496.h"
 #include "system.h"
+#include "state.h"
 
 char unalChar(const char *adr);
 

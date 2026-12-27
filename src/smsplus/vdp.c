@@ -263,6 +263,8 @@ void vdp_run(void)
 
 uint8 vdp_vcounter_r(void)
 {
+    /* PAL: 00-F2, then BA-FF (313 lines) */
+    if(cart.pal) return (vdp.line <= 0xF2) ? vdp.line : vdp.line - (0xF3 - 0xBA);
     return (vcnt[(vdp.line & 0x1FF)]);
 }
 

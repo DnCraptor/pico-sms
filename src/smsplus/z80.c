@@ -184,31 +184,42 @@ static UINT8 *SZHVC_add = 0;
 static UINT8 *SZHVC_sub = 0;
 #endif
 
-void save_z80(FIL* f) {
-	UINT wb;
-    f_write(f, &Z80, sizeof(Z80_Regs), &wb);
-    f_write(f, &EA, sizeof(EA), &wb);
-    f_write(f, &after_EI, sizeof(int), &wb);
-    f_write(f, SZ, sizeof(SZ), &wb);
-    f_write(f, SZ_BIT, sizeof(SZ_BIT), &wb);
-    f_write(f, SZP, sizeof(SZP), &wb);
-    f_write(f, SZHV_inc, sizeof(SZHV_inc), &wb);
-    f_write(f, SZHV_dec, sizeof(SZHV_dec), &wb);
-    f_write(f, cpu_readmap, sizeof(cpu_readmap), &wb);
-    f_write(f, cpu_writemap, sizeof(cpu_writemap), &wb);
+/* Save state: the registers.  The flag tables are made by z80_reset(), the
+   bank pointers by the mapper, the callback stays. */
+void z80_get_state(t_state *s)
+{
+    s->pc = Z80.PC.d;    s->sp = Z80.SP.d;
+    s->af = Z80.AF.d;    s->bc = Z80.BC.d;
+    s->de = Z80.DE.d;    s->hl = Z80.HL.d;
+    s->ix = Z80.IX.d;    s->iy = Z80.IY.d;
+    s->af2 = Z80.AF2.d;  s->bc2 = Z80.BC2.d;
+    s->de2 = Z80.DE2.d;  s->hl2 = Z80.HL2.d;
+    s->r = Z80.R;        s->r2 = Z80.R2;
+    s->iff1 = Z80.IFF1;  s->iff2 = Z80.IFF2;
+    s->halt = Z80.HALT;  s->im = Z80.IM;
+    s->i = Z80.I;
+    s->nmi_state = Z80.nmi_state;
+    s->irq_state = Z80.irq_state;
+    s->extra_cycles = Z80.extra_cycles;
+    s->after_ei = after_EI;
 }
-void load_z80(FIL* f) {
-	UINT rb;
-    f_read(f, &Z80, sizeof(Z80_Regs), &rb);
-    f_read(f, &EA, sizeof(EA), &rb);
-    f_read(f, &after_EI, sizeof(int), &rb);
-    f_read(f, SZ, sizeof(SZ), &rb);
-    f_read(f, SZ_BIT, sizeof(SZ_BIT), &rb);
-    f_read(f, SZP, sizeof(SZP), &rb);
-    f_read(f, SZHV_inc, sizeof(SZHV_inc), &rb);
-    f_read(f, SZHV_dec, sizeof(SZHV_dec), &rb);
-    f_read(f, cpu_readmap, sizeof(cpu_readmap), &rb);
-    f_read(f, cpu_writemap, sizeof(cpu_writemap), &rb);
+
+void z80_set_state(const t_state *s)
+{
+    Z80.PC.d = s->pc;    Z80.SP.d = s->sp;
+    Z80.AF.d = s->af;    Z80.BC.d = s->bc;
+    Z80.DE.d = s->de;    Z80.HL.d = s->hl;
+    Z80.IX.d = s->ix;    Z80.IY.d = s->iy;
+    Z80.AF2.d = s->af2;  Z80.BC2.d = s->bc2;
+    Z80.DE2.d = s->de2;  Z80.HL2.d = s->hl2;
+    Z80.R = s->r;        Z80.R2 = s->r2;
+    Z80.IFF1 = s->iff1;  Z80.IFF2 = s->iff2;
+    Z80.HALT = s->halt;  Z80.IM = s->im;
+    Z80.I = s->i;
+    Z80.nmi_state = s->nmi_state;
+    Z80.irq_state = s->irq_state;
+    Z80.extra_cycles = s->extra_cycles;
+    after_EI = s->after_ei;
 }
 
 #if Z80_EXACT

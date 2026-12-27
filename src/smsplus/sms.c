@@ -32,7 +32,8 @@ void sms_frame(int skip_render)
 
     if(snd.log) snd.callback(0x00);
 
-    for(vdp.line = 0; vdp.line < 262; vdp.line += 1)
+    const int lines = cart.pal ? LINES_PER_FRAME_PAL : LINES_PER_FRAME;
+    for(vdp.line = 0; vdp.line < lines; vdp.line += 1)
     {
         /* Handle VDP line events */
         vdp_run();
@@ -90,7 +91,6 @@ void sms_init(void)
 void sms_reset(void)
 {
     /* Clear SMS context */
-    memset(sms.dummy, 0, 0x2000);
     memset(sms.ram, 0, 0x2000);
     //memset(sms.sram, 0, 0x8000);
     sms.paused = sms.save = sms.port_3F = sms.port_F2 = sms.irq = 0x00;
@@ -106,12 +106,9 @@ void sms_reset(void)
     cpu_readmap[6] = sms.ram;            
     cpu_readmap[7] = sms.ram;
 
-    cpu_writemap[0] = sms.dummy;         
-    cpu_writemap[1] = sms.dummy;
-    cpu_writemap[2] = sms.dummy;         
-    cpu_writemap[3] = sms.dummy;
-    cpu_writemap[4] = sms.dummy;         
-    cpu_writemap[5] = sms.dummy;
+    /* ROM: NULL, writes there are ignored */
+    cpu_writemap[0] = cpu_writemap[1] = cpu_writemap[2] = NULL;
+    cpu_writemap[3] = cpu_writemap[4] = cpu_writemap[5] = NULL;
     cpu_writemap[6] = sms.ram;           
     cpu_writemap[7] = sms.ram;
 
@@ -141,7 +138,8 @@ void cpu_reset(void)
 /* Write to memory */
 void cpu_writemem16(int address, int data)
 {
-    cpu_writemap[(address >> 13)][(address & 0x1FFF)] = data;
+    uint8 *page = cpu_writemap[(address >> 13)];
+    if(page) page[(address & 0x1FFF)] = data;
     if(cart.mapper == MAPPER_CODIES)
     {
         /* Codemasters: $0000, $4000, $8000 select the banks of the three
@@ -302,7 +300,7 @@ static void sms_mapper_codies_w(int address, int data)
             else
             {
                 cpu_readmap[5]  = &cart.rom[((sms.fcr[3] % cart.pages) << 14) + 0x2000];
-                cpu_writemap[5] = sms.dummy;
+                cpu_writemap[5] = NULL;
             }
             break;
 
@@ -345,8 +343,8 @@ void sms_mapper_w(int address, int data)
                 /* Page in RAM */
                 cpu_readmap[4]  = &cart.rom[((sms.fcr[3] % cart.pages) << 14) + 0x0000];
                 cpu_readmap[5]  = &cart.rom[((sms.fcr[3] % cart.pages) << 14) + 0x2000];
-                cpu_writemap[4] = sms.dummy;
-                cpu_writemap[5] = sms.dummy;
+                cpu_writemap[4] = NULL;
+                cpu_writemap[5] = NULL;
             }
             break;
 

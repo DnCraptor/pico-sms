@@ -68,6 +68,7 @@ typedef struct
     uint8 pages;
     uint8 type;
     uint8 mapper;   /* MAPPER_SEGA or MAPPER_CODIES */
+    uint8 pal;      /* 1: a 50 Hz console (313 lines), 0: 60 Hz (262 lines) */
 }t_cart;
 
 /* Bitmap structure */
@@ -97,8 +98,9 @@ void emu_system_init(int rate);
 void system_shutdown(void);
 void system_reset(void);
 void system_load_sram(void);
-void system_save_state(void *fd);
-void system_load_state(void *fd);
+int system_save_state(void *fd);    /* 1: written */
+int system_load_state(void *fd);    /* 1: loaded; the file is then behind the state */
+void system_set_pal(int pal);
 void audio_init(int rate);
 
 #endif /* _SYSTEM_H_ */

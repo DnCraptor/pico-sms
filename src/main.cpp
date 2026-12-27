@@ -231,9 +231,11 @@ typedef struct __attribute__((packed)) {
     uint8_t backplane;      // RP2350, HDMI / VGA / TV-SOFT: the picture around the Game Gear window
     uint8_t backplane_skin; // BACKPLANE_GG_BLACK or BACKPLANE_CUSTOM (the installed file)
     uint8_t overscan;       // Master System: 1 - the edge columns are hidden
+    uint8_t tv_system;      // Master System: TV_AUTO, TV_60HZ, TV_50HZ
 } SETTINGS;
+enum : uint8_t { TV_AUTO = 0, TV_60HZ, TV_50HZ };
 
-static SETTINGS settings = { 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 100, 0, 1, BACKPLANE_CUSTOM, 0 };
+static SETTINGS settings = { 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 100, 0, 1, BACKPLANE_CUSTOM, 0, TV_AUTO };
 // the settings files written before the backplane: kept, the later fields at their defaults
 #define SETTINGS_SIZE_V1 offsetof(SETTINGS, backplane)
 
@@ -246,6 +248,14 @@ static char pathname[512];
 
 /* Common owns the one FATFS volume and keeps it mounted */
 static inline FRESULT sd_mount() { return ch_services_sd_mount() ? FR_OK : FR_NOT_READY; }
+
+/* The TV system of the console: AUTO is 50 Hz for the games made for it
+   (cart_db.h), 60 Hz for the others; a Game Gear always has 60 Hz */
+static bool rom_pal = false;
+static bool tv_pal() {
+    if (rom_file_gg || settings.tv_system == TV_60HZ) return false;
+    return settings.tv_system == TV_50HZ || rom_pal;
+}
 
 uint_fast32_t frames = 0;
 uint64_t start_time;
@@ -465,6 +475,11 @@ static void palette_random_turn(uint16_t &hue, uint8_t &sat) {
 static constexpr uint32_t REPLAY_MAGIC = 0x31524D53u;       /* SMR1 */
 static constexpr uint32_t REPLAY_STATE_MAGIC = 0x31534D53u; /* SMS1 */
 
+/* The version of a movie: 1 - a 60 Hz console (all the movies up to v2.2.2),
+   2 - the same header, a 50 Hz one.  It is played as it was recorded. */
+static constexpr uint16_t REPLAY_VERSION_60HZ = 1;
+static constexpr uint16_t REPLAY_VERSION_50HZ = 2;
+
 typedef struct __attribute__((packed)) replay_header_s {
     uint32_t magic;
     uint16_t version;
@@ -555,7 +570,7 @@ static bool replay_start_recording() {
         return false;
     replay_header_t header = {};
     header.magic = REPLAY_MAGIC;
-    header.version = 1;
+    header.version = cart.pal ? REPLAY_VERSION_50HZ : REPLAY_VERSION_60HZ;
     header.header_size = sizeof(header);
     header.rom_size = (uint32_t)rom_size;
     header.session_id = time_us_64();
@@ -587,12 +602,14 @@ static bool replay_start_playback() {
     replay_header_t header = {};
     UINT bytes_read = 0;
     if (FR_OK != f_read(&replay_file, &header, sizeof(header), &bytes_read) ||
-        bytes_read != sizeof(header) || header.magic != REPLAY_MAGIC || header.version != 1 ||
+        bytes_read != sizeof(header) || header.magic != REPLAY_MAGIC ||
+        (header.version != REPLAY_VERSION_60HZ && header.version != REPLAY_VERSION_50HZ) ||
         header.header_size != sizeof(header) || header.rom_size != (uint32_t)rom_size ||
         strncmp(header.rom_name, filename, sizeof(header.rom_name)) != 0) {
         f_close(&replay_file);
         return false;
     }
+    system_set_pal(header.version == REPLAY_VERSION_50HZ);
     replay_file_open = true;
     replay_mode = REPLAY_PLAYBACK;
     replay_session_id = header.session_id;
@@ -762,7 +779,7 @@ static void osd_update() {
         else if (title[0]) snprintf(text, sizeof(text), "%s", title);
         else if (settings.demo_timer) snprintf(text, sizeof(text), "%us", left);
     } else if (replay_mode == REPLAY_RECORD) {
-        const uint32_t s = replay_frame / 60u;
+        const uint32_t s = replay_frame / (cart.pal ? FRAMES_PER_SECOND_PAL : FRAMES_PER_SECOND);
         snprintf(text, sizeof(text), "REC %02lu:%02lu:%02lu", (unsigned long)(s / 3600u),
                  (unsigned long)((s / 60u) % 60u), (unsigned long)(s % 60u));
     }
@@ -1279,6 +1296,7 @@ static void settings_sanitize() {
     settings.backplane = settings.backplane ? 1 : 0;
     if (settings.backplane_skin > BACKPLANE_CUSTOM) settings.backplane_skin = BACKPLANE_GG_BLACK;
     if (settings.overscan > 1) settings.overscan = 0;
+    if (settings.tv_system > TV_50HZ) settings.tv_system = TV_AUTO;
 #if BACKPLANE
     if (!backplane_custom_available && settings.backplane_skin == BACKPLANE_CUSTOM)
         settings.backplane_skin = BACKPLANE_GG_BLACK;
@@ -1636,6 +1654,7 @@ static void handle_palette_hotkeys() {
 /* ------------------------------------------------------------------------
  * Save states: /.config/sms/<cartridge>.save, <cartridge>_<slot>.save (up
  * to v2.1.6 \SMS\..., still read); the movie position after the state.
+ * The format does not depend on the build (smsplus/state.h).
  * ---------------------------------------------------------------------- */
 static void state_path(char *path, size_t size, bool legacy) {
     const char *dir = legacy ? HOME_DIR : CONFIG_DIR;
@@ -1652,11 +1671,12 @@ bool save() {
     config_mkdirs();
     state_path(pathname, sizeof(pathname), false);
     if (FR_OK != f_open(&file, pathname, FA_CREATE_ALWAYS | FA_WRITE)) return false;
-    system_save_state(&file);
-    UINT wb;
-    f_write(&file, &is_gg, sizeof(is_gg), &wb);
-    f_write(&file, &replay_state, sizeof(replay_state), &wb);
-    return f_close(&file) == FR_OK;
+    UINT wb = 0;
+    const bool written = system_save_state(&file) &&
+                         f_write(&file, &is_gg, sizeof(is_gg), &wb) == FR_OK && wb == sizeof(is_gg) &&
+                         f_write(&file, &replay_state, sizeof(replay_state), &wb) == FR_OK &&
+                         wb == sizeof(replay_state);
+    return f_close(&file) == FR_OK && written;
 }
 
 bool load() {
@@ -1666,7 +1686,10 @@ bool load() {
         state_path(pathname, sizeof(pathname), true); // a state of an older version
         if (f_open(&file, pathname, FA_READ) != FR_OK) return false;
     }
-    system_load_state(&file);
+    if (!system_load_state(&file)) { // not a state, or a part of one
+        f_close(&file);
+        return false;
+    }
     // The current cartridge metadata, not a save file, determines the console type.
     bool saved_gg;
     replay_state_t replay_state = {};
@@ -1951,6 +1974,7 @@ static const MenuItem menu_items[] = {
     { "Flash frame: %s", ARRAY, &settings.flash_frame, nullptr, 1, { "NO ", "YES" } },
 #endif
     { "Overscan: %s", ARRAY, &settings.overscan, nullptr, 1, { "OFF", "ON " } },
+    { "TV system: %s       ", ARRAY, &settings.tv_system, nullptr, TV_50HZ, { "AUTO", "60 Hz", "50 Hz" } },
     { "Palette: %s", ARRAY, &settings.palette, nullptr, 1, { "Original", "CUSTOM  " } },
     { "", GAME_INI, nullptr, &game_ini_action, 0, {} },
     { "Clocks", CLOCKS, nullptr, nullptr, 0, {} },
@@ -1970,6 +1994,7 @@ static bool menu_item_available(const MenuItem &item, const bool running) {
     if (item.type == NONE) return false;
     if (item.type == RETURN) return running;
     if (item.callback == &save || item.callback == &load) return running && rom_size;
+    if (item.value == &settings.tv_system) return !(running && rom_file_gg); // a Game Gear has 60 Hz
     // without a CUSTOM palette there is nothing to choose or to link
     if (item.value == &settings.palette) return palette_custom_exists();
     if (item.type == GAME_INI) return running && rom_size && (game_ini_linked || palette_custom_exists());
@@ -2157,7 +2182,11 @@ void __noinline menu(bool running = true) {
                     if (item->type == GAME_INI) {
                         item->callback();
                         menu_palettes_linked = any_game_palette_linked();
-                    } else exit = item->callback();
+                    } else if (!(exit = item->callback())) { // Save state, Load state
+                        menu_message(item->callback == &save ? "The state is not saved" : "No state, or it is damaged");
+                        menu_draw_frame();
+                        previous = menu_buttons();
+                    }
                 }
             }
             static char result[TEXTMODE_COLS + 1];
@@ -2167,6 +2196,8 @@ void __noinline menu(bool running = true) {
                     break;
                 case ARRAY:
                     snprintf(result, TEXTMODE_COLS, item->text, item->value_list[*(uint8_t *) item->value]);
+                    if (item->value == &settings.tv_system && settings.tv_system == TV_AUTO && running)
+                        snprintf(result, TEXTMODE_COLS, "TV system: AUTO, %s", tv_pal() ? "50 Hz" : "60 Hz");
                     break;
                 case GAME_INI:
                     snprintf(result, TEXTMODE_COLS, "%s", game_ini_linked ? "Unlink game palette  "
@@ -2197,7 +2228,11 @@ void __noinline menu(bool running = true) {
     save_config();
     palette_apply();
     graphics_set_flashmode(settings.flash_line, settings.flash_frame);
-    if (running && !reboot) graphics_game_mode();
+    if (running && !reboot) {
+        // a movie keeps the TV system it started with
+        if (replay_mode == REPLAY_OFF && cart.pal != tv_pal()) system_set_pal(tv_pal());
+        graphics_game_mode();
+    }
 }
 
 /* Renderer loop on Pico's second core: the display, and Common's keyboard,
@@ -2291,7 +2326,9 @@ static void sram_flush() {
         sram_saved_hash = hash;
 }
 
-static int audio_buffer[AUDIO_FREQ / 60];
+// a frame of sound: 1/60 s, or 1/50 s of a PAL console
+#define AUDIO_FRAME_MAX (AUDIO_FREQ / FRAMES_PER_SECOND_PAL)
+static int audio_buffer[AUDIO_FRAME_MAX];
 
 /* START as the Master System's PAUSE: a press seen in the game */
 static bool start_was = false, start_press = false, start_combo = false;
@@ -2360,10 +2397,12 @@ static bool __noinline start_game() {
     /* By the CRC32 of the image (Genesis Plus GX game list): the
        Codemasters mapper, and Game Gear images of Master System games that
        the Game Gear runs in its SMS mode (SMS palette and 256x192 picture,
-       START is the PAUSE button) */
+       START is the PAUSE button), games for PAL consoles */
     const uint32_t crc = cart_crc32(cart.rom, rom_size);
     is_gg = rom_file_gg && !cart_crc_listed(ggms_crc, count_of(ggms_crc), crc);
     cart.type = is_gg ? TYPE_GG : TYPE_SMS;
+    rom_pal = cart_crc_listed(pal_crc, count_of(pal_crc), crc);
+    cart.pal = tv_pal();
     cart.mapper = cart_crc_listed(codies_crc, count_of(codies_crc), crc) ? MAPPER_CODIES : MAPPER_SEGA;
     cart.pages = (rom_size + 0x3fff) / 0x4000;
     graphics_game_mode();
@@ -2429,13 +2468,12 @@ int main() {
 
     i2s_config = i2s_get_default_config();
     i2s_config.sample_freq = AUDIO_FREQ;
-    i2s_config.dma_trans_count = AUDIO_FREQ / 60;
+    i2s_config.dma_trans_count = AUDIO_FRAME_MAX; // the size of its buffer
     i2s_volume(&i2s_config, 0);
     i2s_init(&i2s_config);
 
     sms.use_fm = false;
     sms.country = TYPE_OVERSEAS;
-    sms.dummy = (uint8_t *) SCREEN;
 
     bitmap.data = (uint8_t *) SCREEN;
     bitmap.pitch = bitmap.width = 256;
@@ -2587,6 +2625,8 @@ int main() {
             for (int x = 0; x < snd.bufsize; x++) {
                 audio_buffer[x] = (snd.buffer[0][x] << 16) + snd.buffer[1][x];
             }
+            // waits for the end of the previous frame's sound: the speed of the game
+            i2s_config.dma_trans_count = (uint16_t)snd.bufsize;
             i2s_dma_write(&i2s_config, (const int16_t *) audio_buffer);
         }
         reboot = false;

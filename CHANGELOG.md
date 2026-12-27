@@ -1,5 +1,10 @@
-# Unreleased
+# v2.2.3
 
+- Master System: 50 Hz. "TV system" in the menu: AUTO (50 Hz for the games made for PAL consoles, by the game list of Genesis Plus GX: Battlemaniacs, Sonic 2, The Addams Family and others), 60 Hz or 50 Hz. All games ran at 60 Hz, a PAL one is 1.2 times too fast there
+- Save states do not depend on the build any more: the files had pointers of the firmware that wrote them, another build could hang or crash after loading. The states of older versions are still read
+- "Load state" and "Save state" tell when they fail; a damaged file is refused before the running game is touched
+- Master System: a game's write to the ROM no longer puts a wrong pixel into the top of the picture
+- Master System: double-size sprites have their lower half
 - Master System: the border around the picture has the backdrop colour of the VDP, as on the console (it had colour 0 of the palette: Castle of Illusion looked shifted to the right, with a black strip at the left of a coloured border)
 - Menu: Overscan ON / OFF hides the 8 pixels at the left and at the right of the Master System picture (wrong tiles there while scrolling)
 - Menu: the Clocks line shows the current CPU and flash speed
@@ -8,6 +13,9 @@
 - Menu: Palette, "Link palette to game" and "Unlink all sticky game palettes" are grey while there is no CUSTOM palette (F7, or F6 and F8, make one) or no linked one
 - Game Gear backplane: the built-in "Black" skin is a photo of the console (it was a plain drawing)
 - TV: the picture is centred (it was at the left, with remains of the text screen at its right)
+
+# v2.2.2
+
 - The launcher is no longer written to the top flash when the emulator starts: it stays inside the firmware and is copied there only to flash another `.uf2` chosen in the browser (as pico-nes; pico-launcher ce9395a)
 - The top flash is checked first: Murmulator OS / MOS2 is kept, unknown data is overwritten only after a "Yes"
 - "Return to launcher" only when a launcher started the firmware (a `/.firmware` left on the card is ignored after flashing by BOOTSEL)

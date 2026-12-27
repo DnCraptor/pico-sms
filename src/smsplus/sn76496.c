@@ -183,11 +183,64 @@ void SN76496Update(int chip,INT16 *buffer[2],int length, unsigned char mask)
 
 
 
+/* The periods of the registers, in the steps of this clock and sample rate */
+static void SN76496_periods(t_SN76496 *R)
+{
+	int i, n = R->Register[6] & 3;
+
+	for (i = 0;i < 3;i++)
+	{
+		R->Period[i] = R->UpdateStep * R->Register[i * 2];
+		if (R->Period[i] == 0) R->Period[i] = R->UpdateStep;
+	}
+	R->Period[3] = (n == 3) ? 2 * R->Period[2] : (int)(R->UpdateStep << (5 + n));
+}
+
+
+/* Save state: the registers and the phase; the periods and the volumes are
+   counted from the registers for this build's sample rate and gain */
+void SN76496_get_state(t_state *s)
+{
+    const t_SN76496 *R = &sn[0];
+	int i;
+
+	for (i = 0;i < 8;i++) s->psg_reg[i] = R->Register[i];
+	s->psg_last = R->LastRegister;
+	s->psg_rng = R->RNG;
+	s->psg_noise_fb = R->NoiseFB;
+	for (i = 0;i < 4;i++)
+	{
+		s->psg_count[i] = R->Count[i];
+		s->psg_output[i] = R->Output[i];
+	}
+}
+
+void SN76496_set_state(const t_state *s)
+{
+    t_SN76496 *R = &sn[0];
+	int i;
+
+	for (i = 0;i < 8;i++) R->Register[i] = s->psg_reg[i] & 0x3ff;
+	R->LastRegister = s->psg_last & 7;
+	R->RNG = s->psg_rng;
+	R->NoiseFB = s->psg_noise_fb;
+	SN76496_periods(R);
+	for (i = 0;i < 4;i++)
+	{
+		R->Volume[i] = R->VolTable[R->Register[i * 2 + 1] & 0x0f];
+		R->Count[i] = s->psg_count[i];
+		R->Output[i] = s->psg_output[i] & 1;
+	}
+}
+
+
+
 void SN76496_set_clock(int chip,int clock)
 {
     t_SN76496 *R = &sn[chip];
 
 	R->UpdateStep = ((double)STEP * R->SampleRate * 16) / clock;
+	SN76496_periods(R);
 }
 
 

@@ -17,6 +17,7 @@
 */
 
 #include "shared.h"
+#include "ff.h"
 
 
 t_bitmap bitmap;
@@ -66,17 +67,15 @@ void audio_init(int rate)
     /* Oops.. sound is disabled */
     if(!rate) return;
 
-    /* Calculate buffer size in samples */
-    snd.bufsize = (rate / 60);
-
-    /* Sound output */
-    if(!buffer[0]) buffer[0] = (signed short int *)malloc(snd.bufsize * 2);
-    if(!buffer[1]) buffer[1] = (signed short int *)malloc(snd.bufsize * 2);
+    /* Sound output: room for a frame of 1/50 s */
+    const int size = (rate / FRAMES_PER_SECOND_PAL) * 2;
+    if(!buffer[0]) buffer[0] = (signed short int *)malloc(size);
+    if(!buffer[1]) buffer[1] = (signed short int *)malloc(size);
     snd.buffer[0] = buffer[0];
     snd.buffer[1] = buffer[1];
     if(!snd.buffer[0] || !snd.buffer[1]) return;
-    memset(snd.buffer[0], 0, snd.bufsize * 2);
-    memset(snd.buffer[1], 0, snd.bufsize * 2);
+    memset(snd.buffer[0], 0, size);
+    memset(snd.buffer[1], 0, size);
 
     /* YM2413 sound stream */
 //    snd.fm_buffer = (signed short int *)malloc(snd.bufsize * 2);
@@ -101,6 +100,19 @@ void audio_init(int rate)
 
     /* Inform other functions that we can use sound */
     snd.enabled = 1;
+    system_set_pal(cart.pal);
+}
+
+
+/* The console's TV system: a PAL one makes 50 frames a second of 313 lines, an
+   NTSC one 60 of 262.  A game counts frames: a PAL game is 1.2 times too fast
+   on an NTSC console.  May be called between two frames. */
+void system_set_pal(int pal)
+{
+    cart.pal = pal ? 1 : 0;
+    if(!snd.enabled) return;
+    snd.bufsize = sn[0].SampleRate / (pal ? FRAMES_PER_SECOND_PAL : FRAMES_PER_SECOND);
+    SN76496_set_clock(0, pal ? MASTER_CLOCK_PAL : MASTER_CLOCK);
 }
 
 
@@ -129,135 +141,220 @@ void system_reset(void)
 
 uint8_t SCREEN[192][256] = { 0 };
 
-void system_save_state(void *fd)
+/* --- Save states (state.h) ------------------------------------------------ */
+
+static int state_write(FIL *f, const void *data, UINT size)
 {
-    FIL* f = (FIL*)fd;
-    UINT wb;
-    /* Save VDP context */
-    f_write(f, &vdp, sizeof(t_vdp), &wb);
+    UINT wb = 0;
+    return f_write(f, data, size, &wb) == FR_OK && wb == size;
+}
 
-    /* Save SMS context */
-    f_write(f, &sms, sizeof(t_sms), &wb);
+static int state_read(FIL *f, void *data, UINT size)
+{
+    UINT rb = 0;
+    return f_read(f, data, size, &rb) == FR_OK && rb == size;
+}
 
-    /* Save Z80 context */
-    save_z80(f);
+static int state_read_at(FIL *f, FSIZE_t offset, void *data, UINT size)
+{
+    return f_lseek(f, offset) == FR_OK && state_read(f, data, size);
+}
 
-    /* Save YM2413 registers */
-    f_write(f, &ym2413.reg[0], 0x40, &wb);
+#define STATE_SIZE  (sizeof(t_state) + sizeof(vdp.vram) + sizeof(sms.ram) + sizeof(sms.sram))
 
-    /* Save SN76489 context */
-    f_write(f, &sn[0], sizeof(t_SN76496), &wb);
+/* static: a small core0 stack */
+static t_state state;
 
-    f_write(f, SCREEN, sizeof(SCREEN), &wb);
-    save_render(f);
+int system_save_state(void *fd)
+{
+    FIL *f = (FIL *)fd;
+
+    memset(&state, 0, sizeof(state));
+    memcpy(state.magic, STATE_MAGIC, sizeof(state.magic));
+    state.version = STATE_VERSION;
+    state.header_size = sizeof(t_state);
+    state.size = STATE_SIZE;
+
+    memcpy(state.cram, vdp.cram, sizeof(state.cram));
+    memcpy(state.reg, vdp.reg, sizeof(state.reg));
+    state.status = vdp.status;
+    state.latch = vdp.latch;
+    state.pending = vdp.pending;
+    state.buffer = vdp.buffer;
+    state.code = vdp.code;
+    state.limit = vdp.limit;
+    state.addr = vdp.addr;
+    state.left = vdp.left;
+
+    memcpy(state.fcr, sms.fcr, sizeof(state.fcr));
+    state.paused = sms.paused;
+    state.save = sms.save;
+    state.port_3F = sms.port_3F;
+    state.port_F2 = sms.port_F2;
+    state.irq = sms.irq;
+    state.psg_mask = sms.psg_mask;
+
+    z80_get_state(&state);
+    SN76496_get_state(&state);
+
+    return state_write(f, &state, sizeof(state)) &&
+           state_write(f, vdp.vram, sizeof(vdp.vram)) &&
+           state_write(f, sms.ram, sizeof(sms.ram)) &&
+           state_write(f, sms.sram, sizeof(sms.sram));
 }
 
 
-void system_load_state(void *fd)
+/* The states of the versions up to 2.2.2: the images of the structures of the
+   emulator one after another, with the pointers of the build that wrote them.
+   Their layout never changed (32 bits, little-endian).  Only the console's
+   data is taken from there. */
+#define OLD_VDP         (0)                     /* t_vdp */
+#define OLD_SMS         (OLD_VDP + 0x406C)      /* t_sms, a pointer first */
+#define OLD_Z80         (OLD_SMS + 0xA010)      /* Z80_Regs, EA, after_EI, flag tables, 16 bank pointers */
+#define OLD_SN          (OLD_Z80 + 0x8C + 8 + 5 * 256 + 64 + 64)    /* YM2413 registers before it */
+#define OLD_SCREEN      (OLD_SN + 46 * 4)
+#define OLD_SIZE        (OLD_SCREEN + 256 * 192 + 4096 + 32768 + 512 + 9)   /* the picture, the tile cache */
+
+static int state_read_old(FIL *f)
 {
+    uint8 b[12];
+    uint32 pair[13];
+    int32 n[8];
+
+    memset(&state, 0, sizeof(state));
+
+    if(!state_read_at(f, OLD_VDP + 0x4000, state.cram, 0x40) ||
+       !state_read(f, state.reg, 0x10) ||
+       !state_read(f, b, 5) ||
+       !state_read_at(f, OLD_VDP + 0x4056, &state.addr, 2) ||
+       !state_read_at(f, OLD_VDP + 0x4064, &state.left, 4) ||
+       !state_read(f, &state.limit, 1)) return 0;
+    state.status = b[0];
+    state.latch = b[1];
+    state.pending = b[2];
+    state.buffer = b[3];
+    state.code = b[4];
+
+    if(!state_read_at(f, OLD_SMS + 4 + 0xA000, state.fcr, 4) ||
+       !state_read(f, b, 8)) return 0;
+    state.paused = b[0];
+    state.save = b[1];          /* b[2]: country, b[5]: use_fm, set by the firmware */
+    state.port_3F = b[3];
+    state.port_F2 = b[4];
+    state.irq = b[6];
+    state.psg_mask = b[7];
+
+    if(!state_read_at(f, OLD_Z80, pair, sizeof(pair)) ||
+       !state_read(f, b, 12) ||
+       !state_read_at(f, OLD_Z80 + 0x88, n, 3 * 4)) return 0;   /* extra_cycles, EA, after_EI */
+    state.pc = pair[1];         /* pair[0]: the previous PC */
+    state.sp = pair[2];
+    state.af = pair[3];
+    state.bc = pair[4];
+    state.de = pair[5];
+    state.hl = pair[6];
+    state.ix = pair[7];
+    state.iy = pair[8];
+    state.af2 = pair[9];
+    state.bc2 = pair[10];
+    state.de2 = pair[11];
+    state.hl2 = pair[12];
+    state.r = b[0];
+    state.r2 = b[1];
+    state.iff1 = b[2];
+    state.iff2 = b[3];
+    state.halt = b[4];
+    state.im = b[5];
+    state.i = b[6];             /* b[7..9]: the daisy chain */
+    state.nmi_state = b[10];
+    state.irq_state = b[11];
+    state.extra_cycles = n[0];
+    state.after_ei = n[2];
+
+    /* Channel, SampleRate, UpdateStep, VolTable[16], then Register[8],
+       LastRegister, Volume[4], RNG, NoiseFB, Period[4], Count[4], Output[4] */
+    if(!state_read_at(f, OLD_SN + 19 * 4, n, 8 * 4)) return 0;
+    memcpy(state.psg_reg, n, 8 * 4);
+    if(!state_read(f, n, 7 * 4)) return 0;
+    state.psg_last = n[0];
+    state.psg_rng = n[5];
+    state.psg_noise_fb = n[6];
+    if(!state_read_at(f, OLD_SN + 38 * 4, n, 8 * 4)) return 0;
+    memcpy(state.psg_count, &n[0], 4 * 4);
+    memcpy(state.psg_output, &n[4], 4 * 4);
+    return 1;
+}
+
+
+int system_load_state(void *fd)
+{
+    FIL *f = (FIL *)fd;
+    const FSIZE_t size = f_size(f);
+    FSIZE_t vram, ram, end;
     int i;
-    uint8 reg[0x40];
 
-    /* Initialize everything */
-///    cpu_reset();
-///    system_reset();
-
-    FIL* f = (FIL*)fd;
-    UINT rb;
-    /* Load VDP context */
-    f_read(f, &vdp, sizeof(t_vdp), &rb);
-
-    /* Load SMS context */
-    f_read(f, &sms, sizeof(t_sms), &rb);
-
-    /* Load Z80 context */
-    load_z80(f);
-
-    /* Load YM2413 registers */
-    f_read(f, reg, 0x40, &rb);
-
-    /* Load SN76489 context */
-    f_read(f, &sn[0], sizeof(t_SN76496), &rb);
-
-    f_read(f, SCREEN, sizeof(SCREEN), &rb);
-    load_render(f);
-
-    /* Restore callbacks */
-    z80_set_irq_callback(sms_irq_callback);
-
-///    cpu_readmap[0] = cart.rom + 0x0000; /* 0000-3FFF */
-///    cpu_readmap[1] = cart.rom + 0x2000;
-///    cpu_readmap[2] = cart.rom + 0x4000; /* 4000-7FFF */
-///    cpu_readmap[3] = cart.rom + 0x6000;
-///    cpu_readmap[4] = cart.rom + 0x0000; /* 0000-3FFF */
-///    cpu_readmap[5] = cart.rom + 0x2000;
-///    cpu_readmap[6] = sms.ram;
-///    cpu_readmap[7] = sms.ram;
-/**
-    cpu_writemap[0] = sms.dummy;
-    cpu_writemap[1] = sms.dummy;
-    cpu_writemap[2] = sms.dummy;         
-    cpu_writemap[3] = sms.dummy;
-    cpu_writemap[4] = sms.dummy;         
-    cpu_writemap[5] = sms.dummy;
-    cpu_writemap[6] = sms.ram;           
-    cpu_writemap[7] = sms.ram;
-
-    sms_mapper_w(3, sms.fcr[3]);
-    sms_mapper_w(2, sms.fcr[2]);
-    sms_mapper_w(1, sms.fcr[1]);
-    sms_mapper_w(0, sms.fcr[0]);
-*/
-
-    /* Force full pattern cache update */
-//    is_vram_dirty = 1;
-//    memset(vram_dirty, 1, 0x200);
-
-    /* Restore palette */
-    for(i = 0; i < PALETTE_SIZE; i += 1)
-        palette_sync(i);
-
-    /* Restore sound state */
-    if(snd.enabled)
+    /* Everything is checked before the running game is touched */
+    if(!state_read_at(f, 0, &state, sizeof(state))) return 0;
+    if(!memcmp(state.magic, STATE_MAGIC, sizeof(state.magic)))
     {
-#if 0
-        /* Clear YM2413 context */
-        OPLL_reset(opll) ;
-        OPLL_reset_patch(opll,0) ;            /* if use default voice data. */ 
-
-        /* Restore rhythm enable first */
-        ym2413_write(0, 0, 0x0E);
-        ym2413_write(0, 1, reg[0x0E]);
-
-        /* User instrument settings */
-        for(i = 0x00; i <= 0x07; i += 1)
-        {
-            ym2413_write(0, 0, i);
-            ym2413_write(0, 1, reg[i]);
-        }
-
-        /* Channel frequency */
-        for(i = 0x10; i <= 0x18; i += 1)
-        {
-            ym2413_write(0, 0, i);
-            ym2413_write(0, 1, reg[i]);
-        }
-
-        /* Channel frequency + ctrl. */
-        for(i = 0x20; i <= 0x28; i += 1)
-        {
-            ym2413_write(0, 0, i);
-            ym2413_write(0, 1, reg[i]);
-        }
-
-        /* Instrument and volume settings  */
-        for(i = 0x30; i <= 0x38; i += 1)
-        {
-            ym2413_write(0, 0, i);
-            ym2413_write(0, 1, reg[i]);
-        }
-#endif
+        /* a newer version may have a longer structure, its new fields are left out */
+        if(state.header_size < sizeof(t_state) ||
+           state.size != STATE_SIZE - sizeof(t_state) + state.header_size ||
+           size < state.size) return 0;
+        vram = state.header_size;
+        ram = vram + sizeof(vdp.vram);
+        end = state.size;
     }
+    else
+    {
+        if(size < OLD_SIZE || !state_read_old(f)) return 0;
+        vram = OLD_VDP;
+        ram = OLD_SMS + 4;
+        end = OLD_SIZE;
+    }
+
+    if(!state_read_at(f, vram, vdp.vram, sizeof(vdp.vram)) ||
+       !state_read_at(f, ram, sms.ram, sizeof(sms.ram)) ||
+       !state_read(f, sms.sram, sizeof(sms.sram)) ||
+       f_lseek(f, end) != FR_OK)
+    {
+        /* half of a state: the game starts again */
+        system_reset();
+        return 0;
+    }
+
+    memcpy(vdp.cram, state.cram, sizeof(vdp.cram));
+    memcpy(vdp.reg, state.reg, sizeof(vdp.reg));
+    vdp.status = state.status;
+    vdp.latch = state.latch;
+    vdp.pending = state.pending;
+    vdp.buffer = state.buffer;
+    vdp.code = state.code;
+    vdp.limit = state.limit;
+    vdp.addr = state.addr;
+    vdp.left = state.left;
+    vdp.ntab = (vdp.reg[2] << 10) & 0x3800;
+    vdp.satb = (vdp.reg[5] << 7) & 0x3F00;
+
+    sms.paused = state.paused;
+    sms.port_3F = state.port_3F;
+    sms.port_F2 = state.port_F2;
+    sms.irq = state.irq;
+    sms.psg_mask = state.psg_mask;
+
+    z80_set_state(&state);
+    SN76496_set_state(&state);
+
+    /* The banks of the cartridge.  All the registers first: the mapper looks
+       at the others while it sets one. */
+    memcpy(sms.fcr, state.fcr, sizeof(sms.fcr));
+    for(i = 3; i >= 0; i -= 1) sms_mapper_w(i, sms.fcr[i]);
+    sms.save = state.save;
+
+    /* The tiles and the colours */
+    cache_reset();
+    for(i = 0; i < PALETTE_SIZE; i += 1) palette_sync(i);
+    return 1;
 }
 
 void ym2413_write(int chip, int offset, int data)
@@ -268,10 +365,3 @@ void ym2413_write(int chip, int offset, int data)
 //    else
 //        latch = data;
 }
-
-
-
-
-
-
-
