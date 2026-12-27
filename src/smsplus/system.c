@@ -139,7 +139,7 @@ void system_reset(void)
     }
 }
 
-uint8_t SCREEN[192][256] = { 0 };
+uint8_t __attribute__((aligned(4))) SCREEN[192][256] = { 0 }; // written by words (render.c)
 
 /* --- Save states (state.h) ------------------------------------------------ */
 

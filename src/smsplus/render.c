@@ -5,8 +5,13 @@
 /* Background drawing function */
 void (*render_bg)(int line);
 
-/* Pointer to output buffer */
-uint8 *linebuf;
+/* The line being drawn: background, sprites, the blanked edges.  Not in the
+   picture itself, the video output reads that at any moment: it showed lines
+   without their sprites, and with the background in the columns to blank.
+   A tile of margin at both sides: the scrolled background starts before it. */
+#define LINE_MARGIN 8
+static uint32 line_store[(LINE_MARGIN + 256 + LINE_MARGIN) / 4];
+static uint8 *const linebuf = (uint8 *)line_store + LINE_MARGIN;
 
 /* Precalculated pixel table */
 //uint16 pixel[PALETTE_SIZE];
@@ -272,10 +277,6 @@ void render_line(int line)
     /* Ensure we're within the viewport range */
     if((line < vp_vstart) || (line >= vp_vend)) return;
 
-    /* Point to current line in output buffer */
-    linebuf = &bitmap.data[(line * bitmap.pitch)];
-
-
     /* Blank line */
     if( (!(vdp.reg[1] & 0x40)) || (((vdp.reg[2] & 1) == 0) && (IS_SMS)))
     {
@@ -297,6 +298,14 @@ void render_line(int line)
     }
 
     sms_line_done(line, linebuf); /* main.cpp: Overscan */
+
+    /* The finished line goes to the picture (volatile: no memcpy call) */
+    {
+        volatile uint32 *dst = (volatile uint32 *)&bitmap.data[(line * bitmap.pitch) + (vp_hstart << 3)];
+        const uint32 *src = &line_store[(LINE_MARGIN + (vp_hstart << 3)) / 4];
+        const uint32 *const end = &line_store[(LINE_MARGIN + (vp_hend << 3)) / 4];
+        while(src < end) *dst++ = *src++;
+    }
 }
 
 

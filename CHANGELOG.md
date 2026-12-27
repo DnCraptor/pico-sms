@@ -1,3 +1,7 @@
+# v2.2.5
+
+- No more short stripes flashing at the left and right edges of the picture (Battlemaniacs): a line is shown when it is complete. The video output could show a line before its edge columns were blanked (by the game or by Overscan) or before its sprites were drawn
+
 # v2.2.4
 
 - Master System: "TV system: AUTO" is 50 Hz also for the files with only Europe in the region of their name: `(Europe)`, `(Europe, Brazil)`, `(E)`; `(USA, Europe)` stays at 60 Hz
