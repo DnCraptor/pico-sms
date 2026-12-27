@@ -1,103 +1,127 @@
 #!/usr/bin/env python3
-"""make_gg_backplane.py - the built-in Game Gear style backplane picture.
+"""make_gg_backplane.py - the built-in Game Gear backplane from a photo.
 
-Draws a plain handheld body (no logos, no lettering) around the Game Gear
-window as a 384x240 PNG in backplane cells (TV-SOFT part at scale 1, the
-HDMI/VGA part is its columns 32..351), for make_gbbp.py:
+    make_gg_backplane.py photo.webp gg.png
+    make_gbbp.py gg.png --scale-x 0.333333333333 --scale-y 0.333333333333 \\
+        -o ../sd-card/SMS/gg-black.gbbp --preview gg-preview.png
 
-    make_gg_backplane.py gg.png
-    make_gbbp.py gg.png -o ../sd-card/SMS/gg-black.gbbp --preview gg-preview.png
+The photo: 1280x693, a black Game Gear Micro from the front on white, its
+screen (4:3) at x 448..829, y 113..399 in a grey frame x 423..858, y 86..427.
+Another photo needs the numbers below measured again.
 
-The game window (cells) is 112..271 x 48..191, as the 2x window of the
-pico-gameboy backplanes; the controls stay inside the HDMI/VGA columns.
+The game window is 160x144 square cells (10:9), narrower than that screen.
+The photo is not squeezed to it (the buttons and the lettering would be):
+it keeps its proportions, SCALE cells per pixel both ways, and the difference
+is cut out of the middle of the body.  The cut is under the window and, above
+and below it, in the parts of the body that are the same across; the halves
+are blended there.  The window lies on the inner part of the grey frame, so
+that FRAME pixels of it are left on every side and both logos are inside the
+320 columns of HDMI/VGA.
+
+The result: 384x240 cells (TV-SOFT; HDMI/VGA is its columns 32..351), 3x3
+pixels each, the window at cells 112..271 x 48..191.
 """
 import math
-import struct
 import sys
-import zlib
 
-W, H = 384, 240
-WIN = (112, 48, 160, 144)  # x, y, w, h
+from make_gbbp import load_picture, write_png
 
+W, H = 384, 240            # cells
+FINE = 3                   # pixels of the result per cell, both ways
+WIN = (112, 48, 160, 144)  # the game window: x, y, w, h (cells)
 
-def rounded(x, y, x0, y0, x1, y1, r):
-    """inside the rounded rectangle [x0, x1) x [y0, y1) with corner radius r"""
-    if x < x0 or x >= x1 or y < y0 or y >= y1:
-        return False
-    cx = min(max(x, x0 + r), x1 - 1 - r)
-    cy = min(max(y, y0 + r), y1 - 1 - r)
-    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
-
-
-def shade(c, k):
-    return tuple(max(0, min(255, int(round(v * k)))) for v in c)
+PHOTO = (1280, 693)
+FRAME_BOX = (423.0, 86.5, 858.0, 427.5)  # the outer edge of the grey frame
+SCALE = 0.45               # cells per pixel of the photo
+FRAME = (FRAME_BOX[3] - FRAME_BOX[1] - WIN[3] / SCALE) / 2  # 10.5 pixels
+BLEND = 60                 # cells, around the middle
+GAMMA = 0.9                # the photo is dark: the frame must not be lost on VGA (RGB222)
+BEVEL = 0.4                # the cell around the window: the dark inner edge of the frame
 
 
-def pixel(x, y):
-    px, py = x + 0.5, y + 0.5
-    body = rounded(px, py, 6, 18, 378, 224, 44)
-    if not body:
-        return (0, 0, 0)
-    # the body: dark charcoal, lit from the top, a darker rim
-    t = (py - 18) / (224 - 18)
-    base = shade((52, 52, 58), 1.12 - 0.35 * t)
-    if not rounded(px, py, 9, 21, 375, 221, 41):
-        base = shade(base, 0.62)
-    # the screen bezel around the window
-    wx, wy, ww, wh = WIN
-    if rounded(px, py, wx - 14, wy - 12, wx + ww + 14, wy + wh + 12, 10):
-        c = (20, 20, 23)
-        if not rounded(px, py, wx - 12, wy - 10, wx + ww + 12, wy + wh + 10, 9):
-            c = (34, 34, 38)
-        # the power lamp, top left of the bezel
-        if (px - (wx - 6)) ** 2 + (py - (wy - 5)) ** 2 <= 2.2 ** 2:
-            c = (190, 40, 36)
-        return c
-    # the D-pad: a cross with a slight bevel
-    dx, dy = px - 66, py - 128
-    arm, half = 9, 27
-    if (abs(dx) <= arm and abs(dy) <= half) or (abs(dy) <= arm and abs(dx) <= half):
-        edge = abs(dx) > arm - 2 and abs(dy) > arm - 2 or abs(dx) > half - 2 or abs(dy) > half - 2
-        if abs(dx) <= 4 and abs(dy) <= 4:
-            return (30, 30, 33)
-        return (44, 44, 48) if edge else (26, 26, 29)
-    if dx * dx + dy * dy <= 34 ** 2:  # the recess around it
-        base = shade(base, 0.86)
-    # buttons 1 and 2
-    for bx, by in ((306, 140), (336, 114)):
-        d = math.hypot(px - bx, py - by)
-        if d <= 12:
-            return (24, 24, 27) if d < 10 else (58, 58, 64)
-        if d <= 15:
-            base = shade(base, 0.8)
-    # START, a small pill
-    if rounded(px, py, 306, 66, 334, 76, 5):
-        return (28, 28, 31) if rounded(px, py, 307, 67, 333, 75, 4) else (60, 60, 66)
-    # the speaker: rows of holes
-    for sy in range(176, 210, 7):
-        for sx in range(292, 346, 7):
-            if (px - sx) ** 2 + (py - sy) ** 2 <= 1.8 ** 2:
-                return (14, 14, 16)
-    return base
+def background(px, w, h):
+    """The white around the body, from the edges of the photo, and 2 pixels
+    of the body's edge, mixed with it: 1 where the photo is not used."""
+    out = [bytearray(w) for _ in range(h)]
+    stack = [(x, y) for x in range(w) for y in (0, h - 1)] + [(x, y) for y in range(h) for x in (0, w - 1)]
+    while stack:
+        x, y = stack.pop()
+        if 0 <= x < w and 0 <= y < h and not out[y][x] and min(px[y][x][:3]) > 110:
+            out[y][x] = 1
+            stack += [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+    for _ in range(2):
+        old = [bytes(row) for row in out]
+        for y in range(h):
+            for x in range(w):
+                if not old[y][x] and ((x and old[y][x - 1]) or (x + 1 < w and old[y][x + 1]) or
+                                      (y and old[y - 1][x]) or (y + 1 < h and old[y + 1][x])):
+                    out[y][x] = 1
+    return out
 
 
-def write_png(path, rows):
-    raw = b"".join(b"\x00" + bytes(v for p in row for v in p) for row in rows)
+def spans(first, count, size):
+    """for each fine pixel: the photo pixels under it and their shares;
+    beyond the photo nothing (black)"""
+    step = 1 / (SCALE * FINE)
+    out = []
+    for i in range(count):
+        a, b = first + i * step, first + (i + 1) * step
+        out.append([(p, (min(b, p + 1) - max(a, p)) / step)
+                    for p in range(max(0, math.floor(a)), min(size, math.ceil(b)))])
+    return out
 
-    def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-    with open(path, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n")
-        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)))
-        f.write(chunk(b"IDAT", zlib.compress(raw, 9)))
-        f.write(chunk(b"IEND", b""))
+def neutral(color):
+    """The darkest greys without the faint blue of the body: on VGA (RGB222)
+    their channels pass the first level apart, a teal line along every edge."""
+    top = max(color)
+    if top - min(color) >= 20 or top >= 66:
+        return color
+    grey = sum(color) / 3
+    t = max(0.0, (top - 52) / 14)
+    return [grey + (c - grey) * t for c in color]
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "gg.png"
-    write_png(out, [[pixel(x, y) for x in range(W)] for y in range(H)])
+    if len(sys.argv) < 2:
+        raise SystemExit(__doc__)
+    w, h, px = load_picture(sys.argv[1])
+    if (w, h) != PHOTO:
+        raise SystemExit('%s: %dx%d, the numbers here are for the %dx%d photo' % ((sys.argv[1], w, h) + PHOTO))
+    out = sys.argv[2] if len(sys.argv) > 2 else 'gg.png'
+
+    white = background(px, w, h)
+    lift = [255 * (v / 255) ** GAMMA for v in range(256)]
+    photo = [[(0.0, 0.0, 0.0) if white[y][x] else tuple(lift[v] for v in px[y][x][:3]) for x in range(w)]
+             for y in range(h)]
+
+    wx, wy, ww, wh = WIN
+    # the photo pixel under the left edge of the result, for the left half (the
+    # frame at the left of the window) and for the right one (at its right)
+    left = spans(FRAME_BOX[0] + FRAME - wx / SCALE, W * FINE, w)
+    right = spans(FRAME_BOX[2] - FRAME - (wx + ww) / SCALE, W * FINE, w)
+    down = spans(FRAME_BOX[1] + FRAME - wy / SCALE, H * FINE, h)
+
+    def across(row, span):
+        return [tuple(sum(row[p][c] * k for p, k in s) for c in range(3)) for s in span]
+
+    halves = [(across(row, left), across(row, right)) for row in photo]
+    rows = []
+    for v in range(H * FINE):
+        line = bytearray()
+        for u in range(W * FINE):
+            t = min(1.0, max(0.0, ((u + 0.5) / FINE - W / 2) / BLEND + 0.5))
+            k = 1.0
+            cu, cv = u // FINE, v // FINE
+            if wx - 1 <= cu <= wx + ww and wy - 1 <= cv <= wy + wh:
+                k = BEVEL
+            color = [k * sum((halves[p][0][u][c] * (1 - t) + halves[p][1][u][c] * t) * share
+                             for p, share in down[v]) for c in range(3)]
+            line += bytes(min(255, int(c + 0.5)) for c in neutral(color))
+        rows.append(line)
+    write_png(out, W * FINE, H * FINE, rows)
+    print('%s: %d cells a side, frame %.1f photo pixels around the window' % (out, FINE, FRAME))
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

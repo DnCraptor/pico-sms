@@ -117,8 +117,10 @@ no RAM for its cells). The files are the backplanes of pico-gameboy (`.gbbp`,
 their 2x part; the window is 160x144 cells at 48 from the top, centred):
 `tools/make_gbbp.py` makes one from any picture, see the pico-gameboy tools
 README. The built-in one (`sd-card/SMS/gg-black.gbbp`, packed into the
-firmware at build time with Python 3) is drawn by
-`tools/make_gg_backplane.py`. A `.gbbp` selected in the browser is copied to
+firmware at build time with Python 3) is a photo of a black Game Gear Micro,
+fitted to the window by `tools/make_gg_backplane.py`: its proportions are
+kept, what the 4:3 screen of the photo is wider than the window is cut out of
+the middle of the body. A `.gbbp` selected in the browser is copied to
 `/.config/sms/backplane.gbbp` and becomes "GG skin: CUSTOM"; delete that file
 to have the built-in one only. SELECT + UP / DOWN does not move the window
 while the backplane is on.
