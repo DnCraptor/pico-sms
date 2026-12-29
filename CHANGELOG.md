@@ -1,3 +1,10 @@
+# v2.2.7
+
+- Murmulator 2.0, PWM sound: it is at GP10 and GP11. It was at GP8 and GP9, not at the audio output, and GP8 is the chip select of the PSRAM
+- Murmulator 2.0, TV and TV-SOFT: the picture is at the pins of the video connector (from GP12), as with HDMI and VGA. It was at the pins of Murmulator 1.x (from GP6), which are the SD card and the sound here. The launcher inside the firmware has the same fix
+- pico-launcher 93d0eb8
+- Building: HDMI and I2S are the defaults, and `-DVGA=ON`, `-DI2S=OFF` and the others act (before, `set(... ON)` in `CMakeLists.txt` was stronger). Two video outputs at once are an error
+
 # v2.2.6
 
 - Master System: the 224-line mode of the VDP (Master System 2), for the Codemasters games: Micro Machines, and by its rules Fantastic Dizzy, Cosmic Spacehead and others. The picture was one colour
@@ -33,6 +40,63 @@
 - The top flash is checked first: Murmulator OS / MOS2 is kept, unknown data is overwritten only after a "Yes"
 - "Return to launcher" only when a launcher started the firmware (a `/.firmware` left on the card is ignored after flashing by BOOTSEL)
 - ROMs in flash: the size of the chip is read from its JEDEC ID and the last 260 KB are never written (before: counted from 16 MB once the launcher was embedded)
+
+# v2.2.1
+
+The same as v2.1.7 and v2.1.8, which came after v2.2.0.
+
+- Game Gear backplane on RP2350 with HDMI, VGA and TV-SOFT: a picture of the handheld around the 1:1 window. A `.gbbp` file selected in the browser replaces the built-in one; menu: GG backplane, GG skin
+- The battery RAM of the cartridges is kept in `/.config/sms/<cartridge>.sav`
+- The Codemasters mapper, with the cartridge RAM of Ernie Els Golf, and the Game Gear images of Master System games, which run in the SMS mode: both by the CRC32 of the image, from the game list of Genesis Plus GX
+- Master System: START is PAUSE
+- Exact palettes of the Game Gear and the Master System
+- The Game Gear window, 1:1 and 2x, on TFT and TV too
+- TFT: the picture of the Master System no longer hangs
+- TV: no wrong rows and dots below the picture
+- TV-SOFT on RP2040: the lines are made in time, none is shown twice
+- RP2040: the firmware carries the launcher as on RP2350
+- Building: the current pico-launcher is taken at configure (`LAUNCHER_FOLLOW_MAIN`); one place for the version
+
+# v2.2.0
+
+- The file browser and the SD card, keyboard and gamepad drivers of pico-launcher: NES / SNES gamepads on both ports of the console, USB keyboards and gamepads, I2C joysticks
+- RP2350: the firmware carries the launcher; a `.uf2` chosen in the browser is flashed by it
+- The menu in the order of murmHandheld
+- Recording and playing of the input, also across save states; Demo: the games of a folder one after another, with their name and the time left
+- Clocks in the menu instead of Overclocking: CPU, voltage and flash speed, applied at once
+- Palettes: a random CUSTOM one, linked to a game with F7 or F8
+- Quick save and load: START + DOWN / UP; 8 slots with Ctrl / Alt + F1..F8; F10: game, browser, settings
+- The LED shows the SD card and the writes to the flash
+- The files of the emulator are in `/.config/sms/`; the states and settings of older versions are still read
+
+# v2.1.6
+
+- HDMI: the Game Gear window does not show a part of the next line at its right
+- The name and the type of the cartridge in flash are kept with it, so that it starts after a power-off too
+- A cartridge that cannot be read or does not fit is refused, and the old one is not started half overwritten
+
+# v2.1.5
+
+- Menu, VGA: "Flash line" and "Flash frame" (by grzybsonssg)
+- HDMI: no wrong start of the picture after the clocks are changed
+- The start is at 252 MHz
+- Pico SDK 2.2.0
+
+# v2.1.3
+
+- Murmulator 2.0 is supported
+- The volume is lower, without overload
+
+# v2.1.2
+
+- A new engine: SMS Plus instead of TotalSMS
+- Save and load of the state
+- RP2350
+- Game Gear picture at 2x
+- TV and TV-SOFT outputs
+- SELECT + UP / DOWN moves the picture
+- Swap AB is saved
+- Pico SDK 2.1.1
 
 # v2.0.0
 - VGA / HDMI / TFT / TV Out composite outputs added

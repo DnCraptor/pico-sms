@@ -3,7 +3,8 @@
 [MURMULATOR](https://github.com/AlexEkb4ever/MURMULATOR_classical_scheme) devboard 
 Murmulator devboard have MicroSD card slot, PS/2 keyboard input and VGA output
 
-Based on TotalSMS https://github.com/ITotalJustice/TotalSMS
+Based on SMS Plus (`src/smsplus`); the versions before v2.1.2 on
+TotalSMS https://github.com/ITotalJustice/TotalSMS
 
 # pico-launcher
 
@@ -37,12 +38,40 @@ What is already in the top flash is found first:
 | Murmulator OS / MOS2 | it is kept; run the `.uf2` from the OS or by BOOTSEL |
 | something else | SMS asks; without a "Yes" nothing is written |
 
-The `m1p2launcher` build carries no launcher: it is made to be started by one.
 "Return to launcher" is offered only when a launcher started this firmware.
 
 A cartridge in flash never reaches the last 260 KB of the chip (the launcher
 or Murmulator OS and the sector below it): the size of the chip is read from
 its JEDEC ID, an unknown one counts as 2 MB.
+
+# Builds
+
+A release has a file for every line of this table and every video and sound
+output in it: `<prefix>-sms-252-<video>-<sound>-<version>.uf2`.
+
+| Prefix | Board | Chip | Video | Sound |
+|---|---|---|---|---|
+| `m1p1` | Murmulator 1.x | RP2040 | HDMI, VGA, TV, TV-SOFT, TFT-ST7789, TFT-ILI9341 | I2S, PWM |
+| `m1p2` | Murmulator 1.x | RP2350 | the same | I2S, PWM |
+| `m2p1` | Murmulator 2.0 | RP2040 | the same | I2S, PWM |
+| `m2p2` | Murmulator 2.0 | RP2350 | the same | I2S, PWM |
+
+- I2S: a TDA1387. PWM: no DAC.
+- `252` is the clock at the start, in MHz.
+- One build is chosen by options of CMake:
+  - `-DPICO_BOARD=murmulator` or `murmulator2` (default);
+  - `-DPICO_PLATFORM=rp2040` or `rp2350` (default);
+  - `-DHDMI=ON` (default), `-DVGA=ON`, `-DTV=ON`, `-DSOFTTV=ON`, `-DTFT=ON`
+    (ST7789) or `-DILI9341=ON`;
+  - `-DI2S=ON` (default) or `-DI2S=OFF` for PWM.
+- Releases use the recorded launcher revision (`-DLAUNCHER_FOLLOW_MAIN=OFF`).
+- The version is set once, `PICO_SMS_VERSION` in `CMakeLists.txt`.
+
+# TODO
+
+- The file browser looks at the gamepad about every 100 ms, at the keyboard
+  every 1 ms (the loop of 99 `sleep_ms(1)` in `launcher/src/main.cpp`): a
+  shorter press of a gamepad button can be lost. To be done in pico-launcher.
 
 # Controls
 
