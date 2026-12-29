@@ -23,24 +23,55 @@ include(pico_sdk_import.cmake)
 project(sms C CXX ASM)
 # one place for the version: menu footer (PICO_PROGRAM_VERSION_STRING),
 # binary info and the output file name
-set(PICO_SMS_VERSION "2.2.6")
+set(PICO_SMS_VERSION "2.2.7")
 
-option(I2S "Enable I2S sound" OFF)
+# Defaults: HDMI and I2S. Another build: -DVGA=ON (or TV, SOFTTV, TFT, ILI9341)
+# and -DI2S=OFF for PWM, or the set(...) lines below.
+# A build folder from before v2.2.7 has I2S=OFF in its cache, which did nothing
+# there: set(I2S ON) was stronger.
+if (DEFINED CACHE{I2S_CS4334} AND NOT DEFINED CACHE{PICO_SMS_I2S_DEFAULT} AND NOT I2S)
+	message(STATUS "I2S sound is the default: -DI2S=OFF once more for PWM")
+	unset(I2S CACHE)
+endif()
+set(PICO_SMS_I2S_DEFAULT ON CACHE INTERNAL "")
+option(I2S "Enable I2S sound (OFF: PWM)" ON) # TDA1387
+# obsolete, not built any more: the I2S builds are for the TDA1387
 option(I2S_CS4334 "Enable I2S CS4334 sound" OFF)
 option(VGA "Enable VGA" OFF)
-option(TFT "Enable TFT display" OFF)
+option(TFT "Enable TFT display (ST7789)" OFF)
 option(ILI9341 "Enable TFT ILI9341 display" OFF)
-option(HDMI "Enable HDMI display" OFF)
+option(HDMI "Enable HDMI display (the default when no other output is chosen)" OFF)
 option(TV "Enable TV composite output" OFF)
 option(SOFTTV "Enable TV soft composite output" OFF)
 if( ${PICO_PLATFORM} MATCHES "rp2350" )
+# obsolete, not used any more: only the .uf2 is built
 option(m1p2launcher "Enable m1p2-launcher support" OFF)
 endif()
 
-#set (m1p2launcher ON)
-set(I2S ON)
-set(HDMI ON)
+#set(m1p2launcher ON) # obsolete, see above
+#set(I2S OFF)
+#set(VGA ON)
+#set(TFT ON)
+#set(ILI9341 ON)
+#set(TV ON)
 #set(SOFTTV ON)
+
+if (ILI9341)
+	set(TFT ON)
+endif()
+set(video_outputs)
+foreach (output HDMI VGA TV SOFTTV TFT)
+	if (${output})
+		list(APPEND video_outputs ${output})
+	endif()
+endforeach()
+list(LENGTH video_outputs video_output_count)
+if (video_output_count EQUAL 0)
+	set(HDMI ON)
+elseif (video_output_count GREATER 1)
+	message(FATAL_ERROR "One video output for one build, not ${video_outputs}: "
+		"turn the others off (-D...=OFF) or use a new build folder")
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)

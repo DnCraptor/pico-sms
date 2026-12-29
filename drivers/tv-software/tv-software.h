@@ -2,10 +2,13 @@
 
 #include "inttypes.h"
 #include "stdbool.h"
+#include "pico.h" // the board file: TV_BASE_PIN
 
 #define PIO_VIDEO pio0
 
+#ifndef TV_BASE_PIN
 #define TV_BASE_PIN (6)
+#endif
 
 #define TEXTMODE_COLS 40
 #define TEXTMODE_ROWS 30
