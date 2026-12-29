@@ -1,0 +1,53 @@
+{
+  "$schema": "https://raw.githubusercontent.com/rh1tech/frank-firmware/main/schema/firmware.schema.json",
+  "schema": 1,
+  "slug": "pico-sms",
+  "name": "pico-sms",
+  "category": "console",
+  "authors": ["DnCraptor", "xrip"],
+  "psram": "none",
+  "audio": ["I2S", "PWM"],
+  "text": {
+    "en": {
+      "excerpt": "Sega Master System and Game Gear, with save states, 50 Hz for PAL games, colour palettes and a Game Gear frame around the picture.",
+      "summary": "A Sega Master System and Game Gear emulator based on SMS Plus. Put the games (.sms, .gg) on the SD card and choose one in the browser: it is loaded into flash and starts from there. No PSRAM is needed.",
+      "highlights": [
+        "HDMI, VGA, a TV or a TFT display, depending on the file.",
+        "Eight save slots; input recording and playback; the battery RAM of the cartridges is kept on the SD card.",
+        "The games made for PAL consoles run at 50 Hz; the Codemasters games have their mapper and their 224-line picture.",
+        "Game Gear games at 1x or 2x; on RP2350 with HDMI, VGA or TV-SOFT, a Game Gear frame around the 1x picture, or your own frame.",
+        "Random colour palettes, and a palette saved for each game.",
+        "PS/2 and USB keyboards, NES, SNES, USB and I2C gamepads, for two players.",
+        "The CPU and flash clocks are set in the menu."
+      ]
+    },
+    "ru": {
+      "excerpt": "Sega Master System и Game Gear: сохранения, 50 Гц для PAL-игр, палитры и рамка Game Gear вокруг картинки.",
+      "summary": "Эмулятор Sega Master System и Game Gear на основе SMS Plus. Игры (.sms, .gg) кладутся на SD-карту и выбираются в браузере: игра загружается во флеш и запускается оттуда. PSRAM не нужна.",
+      "highlights": [
+        "HDMI, VGA, телевизор или TFT-дисплей, смотря какой файл.",
+        "Восемь ячеек сохранения, запись и воспроизведение ввода; память картриджей с батарейкой хранится на SD-карте.",
+        "Игры для PAL-приставок идут на 50 Гц; у игр Codemasters свой маппер и картинка в 224 строки.",
+        "Игры Game Gear в масштабе 1x или 2x; на RP2350 с HDMI, VGA или TV-SOFT вокруг картинки 1x рисуется рамка Game Gear или своя.",
+        "Случайные палитры, для каждой игры можно запомнить свою.",
+        "Клавиатуры PS/2 и USB, геймпады NES, SNES, USB и I2C, для двух игроков.",
+        "Частоты процессора и флеша меняются в меню."
+      ]
+    }
+  },
+  "screenshots": ["screens/1.png"],
+  "entries": [
+    {
+      "id": "pico-sms",
+      "title": "Sega Master System / Game Gear",
+      "description": "Master System and Game Gear games from the SD card, with save states, 50 Hz for PAL games and colour palettes.",
+      "controls": "Arrows, Z: 1, X: 2, Enter: Start/Pause. Enter+Backspace: menu, F10: games.",
+      "cover": "cover.png",
+      "launcher": false
+    }
+  ],
+  "files": [
+    { "match": "*-TFT-ST7789-*", "video": "TFT ST7789" },
+    { "match": "*-TFT-ILI9341-*", "video": "TFT ILI9341" }
+  ]
+}
