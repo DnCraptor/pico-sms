@@ -1,3 +1,7 @@
+# v2.2.8
+
+- The order to copy the launcher and the message of its failure take no room on the core 0 stack under the file browser any more: they were inlined into `main()` and `filebrowser()` and stayed in their frames (pico-wonderswan overflowed its stack this way). The firmware is otherwise that of v2.2.7
+
 # v2.2.7
 
 - Murmulator 2.0, PWM sound: it is at GP10 and GP11. It was at GP8 and GP9, not at the audio output, and GP8 is the chip select of the PSRAM

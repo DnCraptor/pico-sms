@@ -23,7 +23,7 @@ include(pico_sdk_import.cmake)
 project(sms C CXX ASM)
 # one place for the version: menu footer (PICO_PROGRAM_VERSION_STRING),
 # binary info and the output file name
-set(PICO_SMS_VERSION "2.2.7")
+set(PICO_SMS_VERSION "2.2.8")
 
 # Defaults: HDMI and I2S. Another build: -DVGA=ON (or TV, SOFTTV, TFT, ILI9341)
 # and -DI2S=OFF for PWM, or the set(...) lines below.
