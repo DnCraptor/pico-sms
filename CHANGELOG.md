@@ -1,3 +1,7 @@
+# v2.2.9
+
+- Building: `-DI2S=OFF` together with `-DI2S_CS4334=OFF` in a new build folder makes a PWM build. It made an I2S one: the folder was taken for one from before v2.2.7, and I2S was put back to its default. The firmware is that of v2.2.8
+
 # v2.2.8
 
 - The order to copy the launcher and the message of its failure take no room on the core 0 stack under the file browser any more: they were inlined into `main()` and `filebrowser()` and stayed in their frames (pico-wonderswan overflowed its stack this way). The firmware is otherwise that of v2.2.7

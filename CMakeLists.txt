@@ -20,16 +20,23 @@ set(PICO_PLATFORM "rp2350" CACHE STRING "Chip type")
 set(PICO_BOARD "murmulator2" CACHE STRING "Board type")
 include(pico_sdk_import.cmake)
 
+# A build folder that was configured before has the entries of project() in
+# its cache; a new one has none, whatever is given with -D (see I2S below).
+if (DEFINED CACHE{sms_SOURCE_DIR})
+	set(sms_folder_was_configured ON)
+endif()
 project(sms C CXX ASM)
 # one place for the version: menu footer (PICO_PROGRAM_VERSION_STRING),
 # binary info and the output file name
-set(PICO_SMS_VERSION "2.2.8")
+set(PICO_SMS_VERSION "2.2.9")
 
 # Defaults: HDMI and I2S. Another build: -DVGA=ON (or TV, SOFTTV, TFT, ILI9341)
 # and -DI2S=OFF for PWM, or the set(...) lines below.
 # A build folder from before v2.2.7 has I2S=OFF in its cache, which did nothing
-# there: set(I2S ON) was stronger.
-if (DEFINED CACHE{I2S_CS4334} AND NOT DEFINED CACHE{PICO_SMS_I2S_DEFAULT} AND NOT I2S)
+# there: set(I2S ON) was stronger. (Up to v2.2.8 such a folder was known by
+# I2S_CS4334 in the cache; -DI2S_CS4334=OFF puts it into a new folder too, and
+# -DI2S=OFF with it built I2S.)
+if (sms_folder_was_configured AND NOT DEFINED CACHE{PICO_SMS_I2S_DEFAULT} AND NOT I2S)
 	message(STATUS "I2S sound is the default: -DI2S=OFF once more for PWM")
 	unset(I2S CACHE)
 endif()
